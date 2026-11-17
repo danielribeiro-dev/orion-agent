@@ -8,6 +8,7 @@ que é transiente. Assim a rolagem nativa nunca recebe linhas duplicadas.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Callable
 from typing import Any
@@ -239,6 +240,13 @@ class StreamRenderer:
         self._writing_started: float | None = None
         self._turn_tools = 0
         self._chunks_in_message = 0
+        self.on_record: Callable[[str, dict[str, Any]], None] | None = None
+        """Grava no transcript as linhas que devem reaparecer ao reabrir a sessão (CA-26)."""
+
+    def _record(self, method: str, **args: Any) -> None:
+        if self.on_record is not None:
+            with contextlib.suppress(Exception):  # gravar nunca derruba a tela
+                self.on_record(method, args)
 
     # ── Ciclo do Live ───────────────────────────────────────────────
 
@@ -412,11 +420,11 @@ class StreamRenderer:
     def is_short_reasoning(reasoning: str, elapsed: float) -> bool:
         return elapsed < SHORT_THINKING_S and len(reasoning.strip()) < SHORT_THINKING_CHARS
 
-    def reasoning_header(self, reasoning: str, elapsed: float, *, opened: bool) -> Text:
-        """``▸ Raciocínio · 4,1s · 1,2k tok   Alt+R abre`` (ADR-045)."""
+    def reasoning_header(self, reasoning: str, elapsed: float | None, *, opened: bool) -> Text:
+        """``▸ Raciocínio · 4,1s · 1,2k tok   Alt+R abre`` (ADR-045); histórico sem o tempo."""
         line = Text(no_wrap=True, overflow="ellipsis")
         line.append("▾ " if opened else "▸ ", style="accent_blue")
-        line.append(f"Raciocínio · {_seconds(elapsed)}", style="text_dim")
+        line.append("Raciocínio" if elapsed is None else f"Raciocínio · {_seconds(elapsed)}", style="text_dim")
         line.append(f" · {format_tokens(len(reasoning) // CHARS_PER_TOKEN)}", style="text_dim")
         line.append("   Alt+R fecha" if opened else f"   {self.reasoning_hint}", style="faint")
         return line
@@ -514,17 +522,32 @@ class StreamRenderer:
         self._touch()
         if not self._tools:
             self._activity = None
-        metadata = metadata or {}
+        self._tool_card(tool, name, arg, label, success, output, metadata or {}, diff, time.monotonic() - started)
+
+    def _tool_card(
+        self,
+        tool: str,
+        name: str,
+        arg: str,
+        label: str,
+        success: bool,
+        output: str,
+        metadata: dict[str, Any],
+        diff: FileDiff | None,
+        elapsed: float | None,
+    ) -> None:
+        """Card concluído (ao vivo ou do histórico, que não guarda o tempo)."""
         self._start_block("tool")
         line = Text(no_wrap=True, overflow="ellipsis")
         line.append("✔ " if success else "✖ ", style="status_ok" if success else "diff_del")
         line.append(name, style=f"bold {ORION_COLORS['text_primary']}")
         if arg:
             line.append(f"  {arg}", style="text_dim")
-        meta = f"  ·  {_seconds(time.monotonic() - started)}"
+        meta = f"  ·  {_seconds(elapsed)}" if elapsed is not None else ""
         if "exit_code" in metadata:
             meta += f"  ·  exit {metadata['exit_code']}"
-        line.append(meta, style="faint")
+        if meta:
+            line.append(meta, style="faint")
         self._print(line)
         self._turn_tools += 1
         summary = tool_result_line(tool, success, output, diff)
@@ -598,10 +621,13 @@ class StreamRenderer:
         if note:
             line.append(f" · {note}", style="text_dim")
         self._print(line)
+        self._record("decision", approved=approved, note=note)
 
-    def turn_summary(self, seconds: float, tokens: int = 0, cost_usd: float = 0.0) -> None:
+    def turn_summary(
+        self, seconds: float, tokens: int = 0, cost_usd: float = 0.0, tools: int | None = None
+    ) -> None:
         """``✔ 12,4s · 3 ferramentas · 2,1k tok · US$ 0,0050`` ao fim do turno (N-14)."""
-        tools = self._turn_tools
+        tools = self._turn_tools if tools is None else tools
         self._turn_tools = 0
         line = Text(no_wrap=True, overflow="ellipsis")
         line.append("✔ ", style="status_ok")
@@ -615,6 +641,7 @@ class StreamRenderer:
         line.append(" · ".join(parts), style="faint")
         self._print(Text(""))
         self._print(line)
+        self._record("turn_summary", seconds=seconds, tokens=tokens, cost_usd=cost_usd, tools=tools)
 
     def agent_line(self, text: str, *, style: str = "text_dim") -> None:
         """Uma linha compacta de progresso de subagent (sem Live próprio)."""
@@ -622,6 +649,19 @@ class StreamRenderer:
         line.append("› ", style="accent_cyan")
         line.append(text, style=style)
         self._print(line)
+        self._record("agent_line", text=text, style=style)
+
+    learned_hint = "/memory undo desfaz"
+
+    def learned(self, text: str) -> None:
+        """``● aprendi: <fato> · desfazer`` (Mordomo da Memória, ADR-050)."""
+        line = Text(no_wrap=True, overflow="ellipsis")
+        line.append("● ", style="accent_cyan")
+        line.append("aprendi: ", style="text_dim")
+        line.append(text, style="text_primary")
+        line.append(f"  ·  {self.learned_hint}", style="faint")
+        self._print(line)
+        self._record("learned", text=text)
 
     def warn(self, message: str) -> None:
         """Aviso não fatal (ex.: failover de provedor); não encerra o Live."""
@@ -629,6 +669,7 @@ class StreamRenderer:
         line.append("! ", style="text_primary")
         line.append(message, style="text_primary")
         self._print(line)
+        self._record("warn", message=message)
 
     def error(self, message: str) -> None:
         """Encerra o Live e mostra um erro operacional."""
@@ -637,3 +678,65 @@ class StreamRenderer:
         line.append("✖ ", style="diff_del")
         line.append(message, style="text_primary")
         self._print(line)
+        self._record("error", message=message)
+
+    # ── Histórico ao entrar numa sessão (CA-26) ─────────────────────
+
+    def history_user(self, text: str) -> None:
+        """Pedido antigo do Senhor, como o prompt o deixou no scrollback."""
+        line = Text()
+        line.append("❯ ", style=f"bold {ORION_COLORS['accent_cyan']}")
+        line.append(text, style=f"bold {ORION_COLORS['text_primary']}")
+        self._print(Text(""))
+        self._print(line)
+        self._last_block = "user"
+
+    def history_reasoning(self, text: str) -> None:
+        self.last_reasoning = text
+        self._start_block("thinking")
+        self._print(self.reasoning_header(text, None, opened=False))
+
+    def history_text(self, text: str) -> None:
+        self._commit_text(text)
+        self._chunks_in_message = 0
+
+    def history_tool(
+        self, tool: str, params: dict[str, Any], success: bool, output: str, diff: FileDiff | None
+    ) -> None:
+        name, arg = tool_parts(tool, params)
+        self._tool_card(tool, name, arg, format_tool_label(tool, params), success, output, {}, diff, None)
+
+    def history_marker(self, kind: str, label: str, text: str = "") -> None:
+        """Compactação, contexto herdado, thread aberta, nota de contexto."""
+        self._start_block(kind)
+        self._print(marker_line(kind, label))
+
+    def history_line(self, method: str, args: dict[str, Any]) -> None:
+        """Reaplica uma linha gravada (aviso, PEP, rodapé) sem gravá-la de novo."""
+        target = getattr(self, method, None)
+        if not callable(target):
+            return
+        record, self.on_record = self.on_record, None
+        try:
+            target(**args)
+        except TypeError:
+            pass
+        finally:
+            self.on_record = record
+
+
+COMPACTED_LINE = "· contexto compactado aqui (o modelo vê o resumo)"
+
+
+def marker_line(kind: str, label: str, *, opened: bool = False) -> Text:
+    """``· contexto compactado aqui``, ``› contexto herdado de ...``, ``› thread aberta: ...``."""
+    line = Text(no_wrap=True, overflow="ellipsis")
+    if kind == "compacted":
+        line.append(COMPACTED_LINE, style="faint")
+        return line
+    line.append("▾ " if opened else "› ", style="accent_cyan")
+    if kind == "thread":
+        line.append(f"thread aberta: {label}", style="text_dim")
+    else:
+        line.append(label, style="text_dim")
+    return line

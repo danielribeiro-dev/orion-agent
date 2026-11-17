@@ -98,6 +98,9 @@ class DailyBook:
             "threads": threads,
             "requests": requests,
         }
+        learned = (daily.card or {}).get("learned") if isinstance(daily.card, dict) else None
+        if learned:
+            card["learned"] = list(learned)[:20]  # "hoje aprendi" (Mordomo, Sprint 4)
         card["summary"] = self._summary(daily.id, card)
         return card
 
@@ -113,6 +116,9 @@ class DailyBook:
         requests = card.get("requests") or []
         if requests:
             parts.append("Pedidos: " + "; ".join(requests))
+        learned = card.get("learned") or []
+        if learned:
+            parts.append("Hoje aprendi: " + "; ".join(str(item) for item in learned[:8]))
         return ". ".join(parts) + "."
 
     def opening_for(self, previous: SessionRecord) -> str:

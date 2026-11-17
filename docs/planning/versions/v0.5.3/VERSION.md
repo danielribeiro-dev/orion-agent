@@ -1,6 +1,6 @@
 # Spec — v0.5.3 Memória Viva e Núcleo Livre
 
-> **Status:** 🟡 Sprints 0 (spec + emenda da memória), 1, 2 e 3 concluídas em 16/11/2026; Sprints 4 a 6 aguardam o comando de início do Senhor  
+> **Status:** 🟡 Sprints 0 (spec + emenda da memória), 1, 2 e 3 concluídas em 16/11/2026; Sprint 4 concluída em 17/11/2026; Sprints 5 e 6 aguardam o comando de início do Senhor  
 > **Criada em:** 2026-11-16  
 > **Concluída em:** —  
 > **Autor(es):** Daniel Dev & Claude (Pair Programming)  
@@ -78,7 +78,7 @@ Até a Sprint 1, o `CLAUDE.md` atual continua valendo.
 | **Sprint 1** | Liberdade básica | Senha verificada (askpass, chaveiro, polkit/PAM, overlay), escopo do usuário, ledger ligado, web aberta + `SearchProvider` | [`sprint-1.md`](sprints/sprint-1.md) | ✅ |
 | **Sprint 2** | Classificador e reversibilidade | Faixas, classificador em dois estágios, snapshot/`/undo`, aprovação por intenção, modos, blocklist, Inbox, auditoria | [`sprint-2.md`](sprints/sprint-2.md) | ✅ |
 | **Sprint 3** | Sessões e daily | `sessions.db`, títulos, daily e virada, threads e `session_branch`, `/resume` por data, migração | [`sprint-3.md`](sprints/sprint-3.md) | ✅ |
-| **Sprint 4** | Escrita e core | Histórico visível ao entrar numa sessão, core congelado, detector de saliência, Mordomo com evidência ancorada, observações locais, sinais implícitos, fatos com escopo/proveniência/tempo, diretivas, "aprendi · desfazer" | [`sprint-4.md`](sprints/sprint-4.md) | 📋 |
+| **Sprint 4** | Escrita e core | Histórico visível ao entrar numa sessão, core congelado, detector de saliência, Mordomo com evidência ancorada, observações locais, sinais implícitos, fatos com escopo/proveniência/tempo, diretivas, "aprendi · desfazer" | [`sprint-4.md`](sprints/sprint-4.md) | ✅ |
 | **Sprint 5** | Consolidação e recall | Cartões, rollups, Reflector, pendências proativas, perfil do Senhor, turnos indexados, PT-BR sem modelo, oferta do modelo multilíngue, `sqlite-vec`, `session_search`, `/memory` editar/esquecer/purge | [`sprint-5.md`](sprints/sprint-5.md) | 📋 |
 | **Sprint 6** | Núcleo enxuto e prova | Tools adiadas, cache, R-17, suíte `tests/memory_eval/`, avaliação ao vivo da extração, rodada real | [`sprint-6.md`](sprints/sprint-6.md) | 📋 |
 
@@ -131,23 +131,23 @@ src/orion/core/identity.py                  [mod]   preâmbulo enxuto + princíp
 | CA-06 | Reversibilidade | `rm` de 30 arquivos não commitados roda sem pergunta e `/undo` os restaura | `tests/unit/test_reversibility.py` | ✅ |
 | CA-07 | Nuclear | `mkfs`, `dd of=/dev/sdX`, push --force na main pedem senha verificada; senha errada nega; blocklist nunca roda, nem em `full` | `test_security_audit.py` | 🟡 automático ✅, polkit no GNOME pendente |
 | CA-08 | Sem humano | No daemon, uma ação de presença vira pendência na Inbox, não negação | `tests/unit/test_daemon_*` | ✅ |
-| CA-09 | Identidade sem tool | Numa sessão nova, sem `memorize` no turno, o ORION trata o Senhor por "Senhor" e sabe o que foi confirmado antes | `tests/memory_eval/` | 📋 |
-| CA-10 | Mordomo | Uma correção ("não, é Postgres 16") vira SUPERSEDE; inferência nasce PROVISÓRIA; CONFIRMADO nunca é sobrescrito por inferência | `tests/memory_eval/` | 📋 |
+| CA-09 | Identidade sem tool | Numa sessão nova, sem `memorize` no turno, o ORION trata o Senhor por "Senhor" e sabe o que foi confirmado antes | `tests/memory_eval/` | ✅ roteirizado |
+| CA-10 | Mordomo | Uma correção ("não, é Postgres 16") vira SUPERSEDE; inferência nasce PROVISÓRIA; CONFIRMADO nunca é sobrescrito por inferência | `tests/memory_eval/` | ✅ roteirizado |
 | CA-11 | Daily | A virada fecha a daily de ontem com cartão; a nova começa com o resumo curto de ontem | `tests/unit/test_daily.py` | ✅ |
 | CA-12 | Threads | Na daily, um tópico sustentado abre uma sessão; "volte para a sessão X" retoma | `tests/memory_eval/` | 🟡 roteirizado ✅ (`test_session_branch.py`), modelo real na Sprint 6 |
 | CA-13 | `/resume` por data | `ontem`, `semana`, `nov`, `2026` e nome filtram; árvore ano › mês › dia | lab | ✅ |
 | CA-14 | Pergunta temporal | "O que fizemos semana passada?" responde a partir dos rollups | `tests/memory_eval/` | 📋 |
 | CA-15 | Núcleo enxuto | Primeiro turno < 6k tokens de prompt | `tests/unit/test_prompt_budget.py` | 📋 |
 | CA-16 | Sem regressão | Suíte padrão e lab passam | `pytest tests/` + `pytest -m lab` | 📋 |
-| CA-18 | Sem autoconfirmação | O Mordomo reafirmando um PROVISIONAL sem nova fala do Senhor não o promove; op sem `evidence_refs` válida é descartada | `tests/unit/test_fact_evidence.py` | 📋 |
-| CA-19 | Fato de leitura local | Ler `pyproject.toml`/`docker-compose.yml` gera fato `scope=project` com `source=tool`; conteúdo de web/MCP nunca vira fato | `tests/memory_eval/` | 📋 |
-| CA-20 | Sinal implícito | Edição do Senhor sobre escrita do agente e negações no PEP viram sinais; com uma fala, viram preferência PROVISÓRIA | `tests/memory_eval/` | 📋 |
+| CA-18 | Sem autoconfirmação | O Mordomo reafirmando um PROVISIONAL sem nova fala do Senhor não o promove; op sem `evidence_refs` válida é descartada | `tests/unit/test_fact_evidence.py` | ✅ |
+| CA-19 | Fato de leitura local | Ler `pyproject.toml`/`docker-compose.yml` gera fato `scope=project` com `source=tool`; conteúdo de web/MCP nunca vira fato | `tests/memory_eval/` | ✅ roteirizado |
+| CA-20 | Sinal implícito | Edição do Senhor sobre escrita do agente e negações no PEP viram sinais; com uma fala, viram preferência PROVISÓRIA | `tests/memory_eval/` | ✅ roteirizado |
 | CA-21 | Proatividade | Pendência de ontem aparece na abertura da daily e ao entrar no workspace dela, sem pergunta e sem token extra fora do core | `tests/memory_eval/` | 📋 |
 | CA-22 | Perfil | O perfil semanal cabe em 400 tokens, toda frase cita fonte e trecho editado pelo Senhor é preservado | `tests/unit/test_profile.py` | 📋 |
 | CA-23 | Detalhe achado | Um detalhe dito numa sessão e ausente do cartão é achado por `session_search` (turnos indexados) | `tests/memory_eval/` | 📋 |
 | CA-24 | Purge | `/memory purge` apaga fato, evidências, vetores, FTS e menções no perfil; auditoria sem conteúdo | `tests/unit/test_memory_purge.py` | 📋 |
 | CA-25 | Extração ao vivo | 30 diálogos PT-BR: precisão >= 0,90, recall >= 0,80, CONFIRMED indevido = 0, fato de web = 0, custo <= US$ 0,50 | `ORION_LIVE=1 pytest -m live tests/memory_eval/live` | 📋 |
-| CA-26 | Histórico ao entrar | Ao entrar numa sessão (daily, `/resume`, troca de thread, virada), a tela recarrega a conversa inteira desde o primeiro pedido, inclusive o que foi compactado, sem chamada ao modelo; daily com 300 turnos abre em menos de 300 ms | `tests/unit/test_session_history_view.py` + lab | 📋 |
+| CA-26 | Histórico ao entrar | Ao entrar numa sessão (daily, `/resume`, troca de thread, virada), a tela recarrega a conversa inteira desde o primeiro pedido, inclusive o que foi compactado, sem chamada ao modelo; daily com 300 turnos abre em menos de 300 ms | `tests/unit/test_session_history_view.py` + lab | ✅ |
 | CA-17 | Rodada real | Sessão real de 1 dia útil com memória, sudo e web | manual, `ORION_LIVE=1`, teto no `BudgetGuard` | 📋 |
 
 ---

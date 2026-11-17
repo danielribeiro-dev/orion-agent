@@ -99,6 +99,7 @@ def open_lab(tmp_path: Path, network_trap: NetworkTrap) -> Iterator[Callable[...
         chunk: int = 6,
         delay: float = 0.03,
         fullscreen: bool = False,
+        args: list[str] | None = None,
     ) -> LabTerminal:
         home = tmp_path / "home"
         workspace = tmp_path / "ws"
@@ -114,7 +115,7 @@ def open_lab(tmp_path: Path, network_trap: NetworkTrap) -> Iterator[Callable[...
             cols=cols,
             rows=rows,
             cpr=cpr,
-            args=["--fullscreen"] if fullscreen else [],
+            args=(["--fullscreen"] if fullscreen else []) + list(args or []),
             env={
                 **network_trap.env(),
                 "FASTEMBED_CACHE_PATH": str(tmp_path / "fastembed"),

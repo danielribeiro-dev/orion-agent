@@ -259,6 +259,7 @@ def cli_root(
         if console.is_terminal:
             console.clear()
         print_banner(status_bar)  # sem dock (v0.5.1): o prompt vem logo abaixo do banner
+        session.show_history()  # a conversa inteira da sessão retomada ou da daily (CA-26)
         if resume_message:
             console.print(Text(resume_message, style="text_dim"))
         prompt = create_prompt(status_bar, session)

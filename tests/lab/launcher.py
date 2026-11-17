@@ -21,6 +21,7 @@ def main() -> None:
     parser.add_argument("--scripts", required=True)
     parser.add_argument("--model", default="claude-sonnet-5-5")
     parser.add_argument("--fullscreen", action="store_true", help="tela cheia (ADR-043)")
+    parser.add_argument("--daily", action="store_true", help="anexa à daily do dia (ADR-051)")
     args = parser.parse_args()
 
     os.environ["ANTHROPIC_API_KEY"] = "sk-ant-lab-dummy-never-sent"
@@ -47,6 +48,7 @@ def main() -> None:
             home=home,
             provider_factory=lambda spec: provider,
             sink=parts.renderer,
+            daily=True if args.daily else None,
         )
         session.set_model(args.model)
         screen = ScreenApp(session, parts, status_bar, home=home)
@@ -62,11 +64,13 @@ def main() -> None:
         workspace=Path(args.workspace),
         home=home,
         provider_factory=lambda spec: provider,
+        daily=True if args.daily else None,
     )
     session.set_model(args.model)
     if cli.console.is_terminal:
         cli.console.clear()
     cli.print_banner(status_bar)
+    session.show_history()
     prompt = cli.create_prompt(status_bar, session)
     try:
         cli.run_interactive_repl(prompt, session)

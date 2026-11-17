@@ -27,12 +27,13 @@ import re
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from orion.gateway.models import ContentBlock, LLMMessage, MessageRole, ToolSpec
 
 if TYPE_CHECKING:
     from orion.core.identity import IdentityManager
+    from orion.memory.core_block import CoreBlock
     from orion.memory.manifest import CognitiveManifestGenerator
     from orion.skills.engine import SkillsEngine
     from orion.timeline.compactor import ContextCompactor
@@ -125,14 +126,14 @@ LLMCallable = Callable[..., Awaitable[ModelTurn]]
 
 def compose_system(
     identity_manager: IdentityManager | None = None,
-    manifest_generator: CognitiveManifestGenerator | None = None,
+    manifest_generator: CognitiveManifestGenerator | CoreBlock | None = None,
     skills_engine: SkillsEngine | None = None,
     extra: str = "",
     project_context: str = "",
 ) -> str:
     """System prompt em camadas, da mais estável à mais volátil (apto a prompt caching).
 
-    1. identidade + regras · 2. manifest + skills · 3. ``CLAUDE.md``/``ORION.md`` do projeto
+    1. identidade + regras · 2. core da memória (ou manifest) + skills · 3. ``CLAUDE.md``/``ORION.md`` do projeto
     · 4. avisos de sessão (``extra``, ex.: modo plano). As camadas são unidas por
     ``LAYER_BREAK``; sem contadores por turno, o prefixo só muda quando uma camada muda.
     """
@@ -154,7 +155,12 @@ def compose_system(
     layers = ["\n".join(base)]
     discovery: list[str] = []
     if manifest_generator is not None:
-        discovery.append(manifest_generator.generate(enforce_budget=False).to_xml_block())
+        render = getattr(manifest_generator, "render", None)
+        if callable(render):  # core congelado da memória (ADR-050)
+            discovery.append(str(render()))
+        else:
+            manifest = cast("CognitiveManifestGenerator", manifest_generator)
+            discovery.append(manifest.generate(enforce_budget=False).to_xml_block())
     if skills_engine is not None:
         discovery.append(skills_engine.get_manifest_block())
     if discovery:
@@ -169,6 +175,38 @@ def compose_system(
         layers.append(extra)
     layers[-1] += "\n" + DELIM_SYSTEM_END
     return LAYER_BREAK.join(layers)
+
+
+def _with_recall(messages: list[LLMMessage], turn: LLMMessage, recalled: str) -> list[LLMMessage]:
+    """Cópia da conversa com o recall anexado ao pedido do turno (nunca persistido, M-07)."""
+    out = list(messages)
+    if not recalled:
+        return out
+    position = next((i for i in range(len(out) - 1, -1, -1) if out[i] is turn), None)
+    if position is None:  # a compactação recriou o pedido: o último início de turno
+        position = next(
+            (
+                i
+                for i in range(len(out) - 1, -1, -1)
+                if out[i].role == MessageRole.USER
+                and (isinstance(out[i].content, str) or any(b.type != "tool_result" for b in out[i].blocks))
+            ),
+            None,
+        )
+    if position is None:
+        return out
+    message = out[position]
+    if isinstance(message.content, str):
+        out[position] = message.model_copy(update={"content": message.content + recalled})
+    else:
+        blocks = list(message.blocks)
+        last_text = max((i for i, b in enumerate(blocks) if b.type == "text"), default=None)
+        if last_text is None:
+            blocks.append(ContentBlock.of_text(recalled.strip()))
+        else:
+            blocks[last_text] = ContentBlock.of_text((blocks[last_text].text or "") + recalled)
+        out[position] = message.model_copy(update={"content": blocks})
+    return out
 
 
 def split_layers(system: str) -> list[str]:
@@ -229,7 +267,7 @@ class ReActEngine:
         session_id: str | None = None,
         runtime: BaseRuntimeProvider | None = None,
         identity_manager: IdentityManager | None = None,
-        manifest_generator: CognitiveManifestGenerator | None = None,
+        manifest_generator: CognitiveManifestGenerator | CoreBlock | None = None,
         skills_engine: SkillsEngine | None = None,
         compactor: ContextCompactor | None = None,
         system_extra: Callable[[], str] | None = None,
@@ -299,6 +337,7 @@ class ReActEngine:
         history: Sequence[LLMMessage] | None = None,
         context: str = "",
         images: Sequence[dict[str, str]] = (),
+        notes: str = "",
     ) -> str:
         """Executa a conversa até a resposta final.
 
@@ -308,6 +347,9 @@ class ReActEngine:
             images: Anexos de imagem (``source`` base64) enviados junto do pedido.
             context: Contexto recuperado (memória) anexado ao pedido; é dado, não instrução:
                 não passa pelo filtro de injeção, mas delimitadores forjados são desarmados.
+                Vai só nas chamadas deste turno e nunca é persistido (M-07).
+            notes: Eventos da sessão (tasks de fundo) que FAZEM parte da conversa: anexados ao
+                pedido e persistidos, como dado não confiável.
 
         Raises:
             TurnBudgetExceeded: ``max_turns`` chamadas ao modelo sem resposta final.
@@ -316,16 +358,23 @@ class ReActEngine:
         """
         self._sanitize_input(user_message)
         self._messages = list(history or [])
-        content = user_message
-        if context.strip():
-            content += f"\n\n<recalled_context>\n{_DELIM_FORGERY.sub('<<', context.strip())}\n</recalled_context>"
-        message_content: str | list[ContentBlock] = content
+        text = user_message
+        if notes.strip():
+            text += f"\n\n<background_events>\n{_DELIM_FORGERY.sub('<<', notes.strip())}\n</background_events>"
+        message_content: str | list[ContentBlock] = text
         if images:
             message_content = [
                 *(ContentBlock(type="image", source=dict(src)) for src in images),
-                ContentBlock.of_text(content),
+                ContentBlock.of_text(text),
             ]
-        self._append(LLMMessage(role=MessageRole.USER, content=message_content))
+        turn_message = LLMMessage(role=MessageRole.USER, content=message_content)
+        # M-07: o recall vai só nas chamadas deste turno; o transcript guarda o pedido limpo.
+        recalled = (
+            f"\n\n<recalled_context>\n{_DELIM_FORGERY.sub('<<', context.strip())}\n</recalled_context>"
+            if context.strip()
+            else ""
+        )
+        self._append(turn_message)
         self._fsm.reset()
         self._fsm.transition(AgentState.CONTEXT_ASSEMBLY)
 
@@ -351,7 +400,7 @@ class ReActEngine:
 
                 turn = await self._llm(
                     system=self.system_prompt(),
-                    messages=list(self._messages),
+                    messages=_with_recall(self._messages, turn_message, recalled),
                     tools=self.tool_specs(),
                 )
                 if turn.blocks:

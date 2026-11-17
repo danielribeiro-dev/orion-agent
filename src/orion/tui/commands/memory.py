@@ -31,12 +31,18 @@ class LearnCommand(BaseSlashCommand):
 class MemoryCommand(BaseSlashCommand):
     name = "/memory"
     description = "Inspeciona as 5 Esferas Cognitivas"
-    usage = "/memory [model [install]]"
+    usage = "/memory [undo | model [install]]"
 
     async def execute(self, args: str, context: CommandContext) -> CommandResult:
         words = args.split()
         if words[:1] == ["model"]:
             return await self._model(words[1:], context)
+        if words[:1] in (["undo"], ["desfazer"]):
+            undo = getattr(context.session, "undo_learned", None)
+            if not callable(undo):
+                return CommandResult(success=False, output_message="Memória indisponível.")
+            message = undo()
+            return CommandResult(success=message.startswith("Esquecido"), output_message=message)
         session = context.session
         persona = session.identity.get_identity().persona_name if session.identity else "—"
         try:

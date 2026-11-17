@@ -107,6 +107,10 @@ class AutoRecall:
         self._semantic = True
         self._notice: str | None = None
         self._notice_given = False
+        self.last_refs: list[str] = []
+        """Ids do que o último recall trouxe (o transcript guarda só isto, M-07)."""
+        self.project: str | None = None
+        """Escopo ``project`` dos fatos (os de outros projetos ficam de fora)."""
 
     @property
     def enabled(self) -> bool:
@@ -136,43 +140,39 @@ class AutoRecall:
 
     # ── Recall ──
 
-    async def recall(self, query: str, session_id: str = "") -> str:
-        """Bloco de memória relevante (<= orçamento) ou ``""``."""
+    async def recall(self, query: str, session_id: str = "", exclude: frozenset[int] = frozenset()) -> str:
+        """Bloco de memória relevante (<= orçamento) ou ``""``; *exclude*: fatos já no core."""
+        self.last_refs = []
         if not self._enabled or not query.strip():
             return ""
         try:
-            return await asyncio.wait_for(self._recall(query, session_id), self._timeout)
+            return await asyncio.wait_for(self._recall(query, session_id, exclude), self._timeout)
         except Exception as exc:  # noqa: BLE001 - memória nunca derruba o turno
             logger.warning("AutoRecall: recall indisponível (%s).", exc)
             return ""
 
-    def _fact_lines(self, query: str, budget: int) -> list[str]:
+    def _fact_lines(self, query: str, budget: int, exclude: frozenset[int] = frozenset()) -> list[str]:
+        """Fatos vigentes por FTS5 (ADR-050 §6), fora os que já estão no core."""
         if self._facts is None:
             return []
-        words = {w for w in _WORD.findall(query.lower())}
-        scored: list[tuple[int, int, Any]] = []
-        for fact in self._facts.search(limit=10_000):
-            if fact.status == FactStatus.DEPRECATED:
-                continue
-            haystack = f"{fact.key} {fact.value}".lower()
-            hits = sum(1 for w in words if w in haystack)
-            if hits:
-                scored.append((hits, 1 if fact.status == FactStatus.CONFIRMED else 0, fact))
-        scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        scope_refs = (self.project,) if self.project else ()
         lines: list[str] = []
         used = 0
-        for _, _, fact in scored:
+        for fact in self._facts.search_text(query, limit=20, scope_refs=scope_refs):
+            if fact.status == FactStatus.DEPRECATED or (fact.id is not None and fact.id in exclude):
+                continue
             line = f"- [fato {fact.status.value}] {fact.key} = {fact.value}"[:_SNIPPET_CHARS]
             cost = _tokens(line)
             if used + cost > budget:
                 break
             lines.append(line)
             used += cost
+            self.last_refs.append(f"fact:{fact.id}")
         return lines
 
-    async def _recall(self, query: str, session_id: str) -> str:
+    async def _recall(self, query: str, session_id: str, exclude: frozenset[int] = frozenset()) -> str:
         fact_budget = int(self._budget * _FACTS_SHARE)
-        fact_lines = self._fact_lines(query, fact_budget)
+        fact_lines = self._fact_lines(query, fact_budget, exclude)
         remaining = self._budget - sum(_tokens(line) for line in fact_lines)
 
         episodes: list[str] = []
@@ -228,11 +228,11 @@ class AutoRecall:
             if isinstance(record, TimelineRecord):
                 if record.session_id == session_id or record.event_type == "day_marker":
                     continue
-                text, tag = record.content, "histórico"
+                text, tag, ref = record.content, "histórico", f"timeline:{record.id}"
             else:
                 if session_id and record.metadata.get("session_id") == session_id:
                     continue
-                text, tag = record.text, "episódio"
+                text, tag, ref = record.text, "episódio", f"vector:{record.id}"
             if _is_noise(text, query):
                 continue
             line = f"- [{tag}] " + " ".join(text.split())[:_SNIPPET_CHARS]
@@ -241,6 +241,7 @@ class AutoRecall:
                 break
             lines.append(line)
             used += cost
+            self.last_refs.append(ref)
         return lines
 
     # ── Indexação ──

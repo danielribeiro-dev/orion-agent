@@ -46,7 +46,6 @@ from prompt_toolkit.layout.processors import (
 )
 from prompt_toolkit.mouse_events import MouseEvent, MouseEventType
 from rich.console import RenderableType
-from rich.padding import Padding
 from rich.text import Text
 
 from orion.tui.banner import BannerRenderer
@@ -58,7 +57,7 @@ from orion.tui.prompt import get_prompt_style
 from orion.tui.screen import host as host_registry
 from orion.tui.screen import terminal
 from orion.tui.screen.console import TranscriptConsole
-from orion.tui.screen.renderer import ScreenRenderer
+from orion.tui.screen.renderer import ScreenRenderer, user_cell
 from orion.tui.screen.transcript import Cell, Line, Transcript, plain, rasterize
 from orion.tui.status_bar import SessionStatusBar
 from orion.tui.theme import ORION_COLORS
@@ -74,6 +73,8 @@ STARTED_AFTER = 10.0
 UNFOCUSED_INTERVAL = 0.5
 """Sem foco o spinner anda a 2 quadros/s (ADR-045)."""
 BELL_AFTER = 10.0
+LEARNED_UNDO_WINDOW_S = 60.0
+"""Janela em que ``u`` com o input vazio desfaz o que o Mordomo acabou de aprender."""
 """Turno mais longo que isso, terminado com a janela sem foco, toca o sino (N-23)."""
 
 
@@ -104,14 +105,6 @@ class _Banner:
     def __rich_console__(self, console: Any, options: Any) -> Any:
         yield Text("")
         yield BannerRenderer(status_bar=self.status_bar).render(terminal_width=options.max_width)
-
-
-def user_cell(text: str) -> Cell:
-    """Pedido do Senhor: ``❯ texto`` com fundo ``sel``, sem réguas (N-05)."""
-    line = Text(no_wrap=False)
-    line.append("❯ ", style=f"bold {ORION_COLORS['accent_cyan']}")
-    line.append(text, style=f"bold {ORION_COLORS['text_primary']}")
-    return Cell("user", [Text(""), Padding(line, (0, 1, 0, 0), style=f"on {ORION_COLORS['sel']}", expand=True)])
 
 
 class _Placeholder(Processor):
@@ -186,6 +179,8 @@ class ScreenApp:
         self.turns = 0
         self.offset = 0
         self._last_total = 0
+        self._seen_serial = 0
+        self._last_tail = 0
         self.unseen = 0
         self.modal: Any = None
         self._modal_done: asyncio.Future[None] | None = None
@@ -248,6 +243,9 @@ class ScreenApp:
         self.sync_output = terminal.sync_supported()
         self.progress = terminal.progress_supported()
         self.transcript.add(Cell("banner", [_Banner(status_bar)]))
+        show_history = getattr(session, "show_history", None)
+        if callable(show_history):
+            show_history()  # sessão retomada ou daily: a conversa inteira volta à tela (CA-26)
         if notice:
             self.transcript.add_renderables("notice", Text(notice, style="text_dim"))
 
@@ -397,6 +395,10 @@ class ScreenApp:
         def _full_view(event: KeyPressEvent) -> None:
             self.toggle_full_view()
 
+        @extra.add("u", filter=Condition(self._can_undo_learned))
+        def _undo_learned(event: KeyPressEvent) -> None:
+            self.undo_learned()
+
         view = KeyBindings()
         view.add("q")(lambda event: self.toggle_full_view())
         view.add("escape", eager=True)(lambda event: self.toggle_full_view())
@@ -476,22 +478,74 @@ class ScreenApp:
         except Exception:
             return 30
 
+    def _growth(self, width: int, tail: int, expand: bool) -> tuple[int, int]:
+        """Linhas novas no fim (conteúdo, parte viva) e diferença de altura de blocos abertos.
+
+        A rolagem é medida a partir do fim: só o que cresce abaixo da janela a desloca. Células
+        do histórico montadas acima dela (estimativa trocada pela altura real) não contam.
+        """
+        grown = 0
+        cells = self.transcript.snapshot()
+        for cell in reversed(cells):
+            if cell.serial <= self._seen_serial:
+                break
+            if not cell.deferred:
+                grown += len(cell.lines(width, expand))
+        self._seen_serial = self.transcript.last_serial
+        grown += tail - self._last_tail
+        self._last_tail = tail
+        toggled = 0
+        for cell in self.transcript.take_toggled():
+            if expand or cell.deferred:
+                continue
+            opened = not cell.collapsed
+            toggled += len(cell.lines_for(width, opened)) - len(cell.lines_for(width, not opened))
+        return grown, toggled
+
     def visible_lines(self, width: int, height: int) -> tuple[list[Line], list[Cell | None]]:
         self.console.width = width
         expand = self.full_view
         tail = [] if expand else self.renderer.live_lines(width, max(height - 2, 3))
-        _, _, total = self.transcript.window(width, 0, 0, tail, expand)
-        if self.offset and total > self._last_total:
-            grown = total - self._last_total
-            self.offset += grown
-            if not self.transcript.toggled:
-                self.unseen += grown
+        grown, toggled = self._growth(width, len(tail), expand)
+        if self.offset:
+            self.offset = max(self.offset + grown + toggled, 0)
+            self.unseen += max(grown, 0)
+        lines, owners, total = self.transcript.window(width, height, self.offset, tail, expand)
+        limit = max(total - height, 0)
+        if self.offset > limit:
+            self.offset = limit
+            lines, owners, total = self.transcript.window(width, height, self.offset, tail, expand)
         self._last_total = total
-        self.offset = max(0, min(self.offset, max(total - height, 0)))
         if self.offset == 0:
             self.unseen = 0
-        lines, owners, _ = self.transcript.window(width, height, self.offset, tail, expand)
         return lines, owners
+
+    def load_history(self, turns: list[Any], diff_for: Any, *, reset: bool = False) -> None:
+        """A sessão inteira na transcrição, em blocos adiados por turno (CA-26).
+
+        Cada turno antigo vira uma célula que só é montada (com o mesmo renderer de um turno ao
+        vivo) quando a janela chega nela: uma daily com centenas de turnos abre na hora.
+        """
+        from orion.tui.history import apply_turn
+
+        if reset:
+            self.transcript.clear()
+            self.transcript.add(Cell("banner", [_Banner(self.status_bar)]))
+
+        def builder(turn: Any) -> Callable[[], list[Cell]]:
+            def build() -> list[Cell]:
+                scratch = Transcript()
+                renderer = ScreenRenderer(self.console, scratch)
+                apply_turn(renderer, turn, diff_for)
+                return scratch.snapshot()
+
+            return build
+
+        for turn in turns:
+            self.transcript.add_deferred(builder(turn), turn.estimate)
+        self.offset = 0
+        self.unseen = 0
+        self._seen_serial = self.transcript.last_serial
 
     def scroll(self, lines: int) -> None:
         self.offset = max(self.offset + lines, 0)
@@ -640,6 +694,24 @@ class ScreenApp:
 
     # ── Transcrição completa (Ctrl+O) ───────────────────────────────
 
+    def _can_undo_learned(self) -> bool:
+        """``u`` desfaz só com o input vazio, fora de turno e logo depois de uma linha "aprendi"."""
+        at = getattr(self.renderer, "learned_at", None)
+        return (
+            at is not None
+            and not self.buffer.text
+            and self.turn is None
+            and time.monotonic() - at < LEARNED_UNDO_WINDOW_S
+        )
+
+    def undo_learned(self) -> None:
+        """Linha "aprendi · u desfaz": o fato vira DEPRECATED com ``source=user`` (ADR-050)."""
+        self.renderer.learned_at = None
+        undo = getattr(self.session, "undo_learned", None)
+        message = undo() if callable(undo) else "Memória indisponível."
+        self.transcript.add_renderables("notice", Text(f"● {message}", style="text_dim"))
+        self.invalidate()
+
     def toggle_full_view(self) -> None:
         self.full_view = not self.full_view
         self.searching = False
@@ -653,7 +725,7 @@ class ScreenApp:
         """Acha as linhas com *query* (sem diferenciar maiúsculas) e vai à mais recente."""
         self.query = query
         width = self._width()
-        lines = self.transcript.all_lines(width, expand=True)
+        lines = self.transcript.all_lines(width, expand=True)  # monta o histórico inteiro
         needle = query.lower()
         self.matches = [n for n, line in enumerate(lines) if needle and needle in plain([line]).lower()]
         self.match_index = len(self.matches) - 1
@@ -673,6 +745,7 @@ class ScreenApp:
         visible = max(self._height() - 6, 1)
         self.offset = max(total - line - visible // 2 - 1, 0)
         self._last_total = total
+        self._seen_serial = self.transcript.last_serial
         self.invalidate()
 
     def request_dump(self) -> None:
@@ -685,6 +758,7 @@ class ScreenApp:
         """A conversa inteira em ANSI, com tudo aberto (cores preservadas no scrollback)."""
         from rich.console import Group
 
+        self.transcript.materialize_all()
         parts = [render_ansi(Group(*cell.renderables(expand=True)), width) for cell in self.transcript.snapshot()]
         return "\n".join(parts)
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -15,6 +15,7 @@ from rich.console import Console
 from orion.gateway.models import LLMMessage, MessageRole
 from orion.sessions import JsonlSessionStore, TranscriptEntry
 from orion.sessions import daily as daily_module
+from orion.sessions import index as index_module
 from orion.sessions.daily import OPENING_MAX_CHARS, DailyBook, daily_title
 from orion.sessions.index import SessionIndex
 from orion.settings import user_settings_path
@@ -32,6 +33,8 @@ class Clock:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.now = datetime(2026, 11, 16, 10, 0, tzinfo=SP)
         monkeypatch.setattr(daily_module, "local_now", lambda tz=None: self.now)
+        # O índice data as threads pelo relógio também: sem isto o teste depende do dia real.
+        monkeypatch.setattr(index_module, "_now", lambda: self.now.astimezone(UTC).isoformat())
 
     def set(self, *args: int) -> None:
         self.now = datetime(*args, tzinfo=SP)  # type: ignore[misc]

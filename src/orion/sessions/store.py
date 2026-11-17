@@ -48,7 +48,7 @@ _List = builtins.list  # ``list`` é sombreado pelo método ``SessionStore.list`
 class SessionStore(Protocol):
     """Contrato de persistência de sessões."""
 
-    def append(self, session_id: str, entry: TranscriptEntry) -> None: ...
+    def append(self, session_id: str, entry: TranscriptEntry) -> int | None: ...
     def load(self, session_id: str) -> _List[TranscriptEntry]: ...
     def list(self, workspace: Path) -> _List[SessionMeta]: ...
     def rewind(self, session_id: str, to_entry: int) -> None: ...
@@ -112,11 +112,12 @@ class JsonlSessionStore:
     def exists(self, session_id: str) -> bool:
         return self._find(session_id) is not None
 
-    def append(self, session_id: str, entry: TranscriptEntry) -> None:
+    def append(self, session_id: str, entry: TranscriptEntry) -> int:
+        """Grava e devolve o índice da entrada (id estável da fala para o Mordomo)."""
         with self._lock:
-            self._append(session_id, entry)
+            return self._append(session_id, entry)
 
-    def _append(self, session_id: str, entry: TranscriptEntry) -> None:
+    def _append(self, session_id: str, entry: TranscriptEntry) -> int:
         path = self._path(session_id)
         first = not path.exists()
         if first:
@@ -130,6 +131,7 @@ class JsonlSessionStore:
         entry = entry.model_copy(update={"index": index})
         self._write(path, entry)
         self._counts[session_id] = index + 1
+        return index
 
     def _meta_entry(self, session_id: str, index: int) -> TranscriptEntry:
         meta = {"session_id": session_id}

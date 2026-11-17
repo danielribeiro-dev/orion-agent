@@ -24,7 +24,14 @@ from typing import TYPE_CHECKING, Any
 
 from orion.memory.facts_store import FactPoisoningAttempt, FactsStore
 from orion.memory.hybrid_retriever import HybridRetriever
-from orion.memory.models import FactCategory, FactEntry, FactStatus
+from orion.memory.models import (
+    FactCategory,
+    FactEntry,
+    FactScope,
+    FactSource,
+    FactStatus,
+    normalize_category,
+)
 from orion.runtime.provider import RuntimeResult
 
 if TYPE_CHECKING:
@@ -47,11 +54,11 @@ class MemorizeTool:
     Parameters (passed as a dict to execute):
         key         (str, required)  — Unique fact identifier (snake_case).
         value       (str, required)  — The fact's value.
-        category    (str, required)  — One of: USER_PREFERENCE, PROJECT_ARCHITECTURE,
-                                       CODING_STANDARD, INFRASTRUCTURE.
-        status      (str, optional)  — CONFIRMED | INFERRED (default: INFERRED).
+        category    (str, required)  — Texto livre (sugestões: USER_PREFERENCE, PROJECT_ARCHITECTURE,
+                                       CODING_STANDARD, INFRASTRUCTURE, IDENTITY, DIRECTIVE).
+        status      (str, optional)  — CONFIRMED | PROVISIONAL (INFERRED é aceito; padrão PROVISIONAL).
         confidence  (float, optional)— 0.0–1.0 (default: 0.5).
-        source      (str, optional)  — "agent" | "user" | "file_sync" (default: "agent").
+        scope       (str, optional)  — global | project | device (padrão global).
     """
 
     TOOL_NAME = "memorize"
@@ -67,17 +74,19 @@ class MemorizeTool:
             "value": {"type": "string"},
             "category": {
                 "type": "string",
-                "enum": ["USER_PREFERENCE", "PROJECT_ARCHITECTURE", "CODING_STANDARD", "INFRASTRUCTURE"],
+                "description": "Free text; suggestions: USER_PREFERENCE, PROJECT_ARCHITECTURE, "
+                "CODING_STANDARD, INFRASTRUCTURE, IDENTITY, DIRECTIVE.",
             },
-            "status": {"type": "string", "enum": ["CONFIRMED", "INFERRED"]},
+            "status": {"type": "string", "enum": ["CONFIRMED", "PROVISIONAL", "INFERRED"]},
             "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-            "source": {"type": "string"},
+            "scope": {"type": "string", "enum": ["global", "project", "device"]},
         },
         "required": ["key", "value", "category"],
     }
 
-    def __init__(self, facts_store: FactsStore) -> None:
+    def __init__(self, facts_store: FactsStore, project: str | None = None) -> None:
         self._store = facts_store
+        self._project = project
 
     def supports(self, name: str) -> bool:
         return name == self.TOOL_NAME
@@ -86,33 +95,31 @@ class MemorizeTool:
         """Persist the fact; returns success/failure RuntimeResult."""
         key = str(params.get("key", "")).strip()
         value = str(params.get("value", "")).strip()
-        category_raw = str(params.get("category", "")).strip().upper()
-        status_raw = str(params.get("status", "INFERRED")).strip().upper()
+        category_raw = str(params.get("category", "")).strip()
+        status_raw = str(params.get("status", "PROVISIONAL")).strip().upper()
         confidence = float(params.get("confidence", 0.5))
-        source = str(params.get("source", "agent")).strip()
+        scope_raw = str(params.get("scope", "global")).strip().lower()
 
         if not key:
             return RuntimeResult(success=False, error="'key' is required.")
         if not value:
             return RuntimeResult(success=False, error="'value' is required.")
 
-        try:
-            category = FactCategory(category_raw)
-        except ValueError:
-            valid = [c.value for c in FactCategory]
-            return RuntimeResult(
-                success=False,
-                error=f"Invalid category '{category_raw}'. Valid: {valid}",
-            )
-
+        category = normalize_category(category_raw or FactCategory.USER_PREFERENCE.value)
         try:
             status = FactStatus(status_raw)
         except ValueError:
-            valid_s = [s.value for s in FactStatus]
+            valid_s = ["CONFIRMED", "PROVISIONAL"]
             return RuntimeResult(
                 success=False,
                 error=f"Invalid status '{status_raw}'. Valid: {valid_s}",
             )
+        try:
+            scope = FactScope(scope_raw)
+        except ValueError:
+            return RuntimeResult(success=False, error=f"Invalid scope '{scope_raw}'. Valid: global, project, device")
+        if scope == FactScope.ORG:
+            scope = FactScope.GLOBAL
 
         fact = FactEntry(
             key=key,
@@ -120,7 +127,9 @@ class MemorizeTool:
             category=category,
             status=status,
             confidence=max(0.0, min(1.0, confidence)),
-            source=source,
+            source=FactSource.USER.value if status == FactStatus.CONFIRMED else FactSource.STEWARD.value,
+            scope=scope,
+            scope_ref=self._project if scope == FactScope.PROJECT else None,
         )
 
         try:

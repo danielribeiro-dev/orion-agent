@@ -1,6 +1,6 @@
 # Sprint — v0.5.3 Sprint 4: Escrita e core
 
-> **Status:** 📋 Aguardando comando de início · **ADR:** 050 · **Achados:** M-01, M-02, M-04, M-07, M-11 · **CA:** CA-09, CA-10, CA-18, CA-19, CA-20, CA-26 · **Emenda:** 16/11/2026 (evidência ancorada, observações locais, sinais implícitos; histórico visível ao entrar numa sessão, pedido do Senhor após a Sprint 3)
+> **Status:** ✅ Implementada em 17/11/2026 · **ADR:** 050 · **Achados:** M-01, M-02, M-04, M-07, M-11 · **CA:** CA-09, CA-10, CA-18, CA-19, CA-20, CA-26 · **Emenda:** 16/11/2026 (evidência ancorada, observações locais, sinais implícitos; histórico visível ao entrar numa sessão, pedido do Senhor após a Sprint 3)
 
 ## Objetivo
 Fazer a memória ser escrita sem depender do modelo principal e garantir que o essencial esteja sempre presente.
@@ -55,3 +55,33 @@ Fazer a memória ser escrita sem depender do modelo principal e garantir que o e
 
 ## Critérios de saída
 CA-26, CA-09, CA-10, CA-18, CA-19 e CA-20 verdes; commit `feat(memory): v0.5.3 Sprint 4 — escrita e core`.
+
+## Registro de execução (17/11/2026)
+Entregue conforme o escopo, na ordem pedida (item 0 primeiro). Nenhuma chamada paga: provider e Mordomo roteirizados em todos os testes.
+
+- **0. Histórico visível (CA-26).** `sessions/transcript.py::history_view` monta a tela das entradas cruas (pedidos sem menções/recall/eventos de fundo, raciocínio, texto, ferramentas com saída do `tool_result`, diff pelo `file_change` + blobs do `/rewind`, linhas gravadas como `meta {display: ...}`, `· contexto compactado aqui (o modelo vê o resumo)`, `› contexto herdado de ...`, `› thread aberta: ...`, nota recolhida do checkpoint do `/merge`). `tui/history.py` reaplica tudo com os mesmos métodos do renderer (visual de turno ao vivo). Tela cheia: cada turno antigo é uma célula adiada (`Transcript.add_deferred`), montada só quando a janela chega nela; a rolagem passou a medir crescimento pelo fim (células novas, parte viva e abre/fecha), não pelo total estimado. Clássico: histórico no scrollback antes do prompt. Um único ponto redesenha: `AgentSession.show_history` (abertura, `--resume/--continue`, `/resume`, troca de thread, `/merge`, virada).
+- **1. Fatos v2** (`memory/facts_store.py`): esquema novo com escopo, proveniência, `evidence_count`, `session_id`, `trigger`, `valid_from/valid_to`, `supersedes/superseded_by`; horas em UTC com fuso; categorias abertas (`normalize_category`); FTS5 sem acento; `fact_evidence`; migração v1 idempotente com backup em `~/.orion/backup/v0.5.2/facts.db`. A "cabeça" de cada linhagem (`superseded_by IS NULL`) é o estado atual; listagens e contagens enxergam só ela.
+- **2. Core** (`memory/core_block.py`): `<orion_core>` com identidade (`user.name`, `user.call_sign`, `user.language`), linha de política, diretivas, CONFIRMED global e do projeto; teto 1.200 tokens; congelado por sessão e remontado ao entrar numa sessão (`refresh_core`). Substitui o manifesto no system prompt; o preâmbulo da identidade deixou de mandar chamar `memorize`.
+- **3. Saliência** (`memory/salience.py`): regras sem acento (pedido explícito dispara; correção 0,6; preferência/decisão 0,5; entidades até 0,3; similaridade opcional). `settings.memory.salience_threshold` (padrão 1,0).
+- **4. Mordomo** (`memory/steward.py`, `memory/live.py`): delta (falas com id `user_msg:<sessão>.<índice do JSONL>`, respostas `answer:*` só como contexto), observações, sinais, 20 vizinhos por FTS e o core; saída Pydantic; regras de evidência ancorada e de status no código; roda num `ThreadExecutor` próprio (sobrevive entre turnos também no modo clássico); gatilhos: imediato, limiar, 8 turnos com saliência, 2 min ocioso (`threading.Timer`) e fechamento. Modelo: `memory.steward_model` ou `claude-haiku-5-5` → `google/gemini-2.0-flash` → `google/gemma-4-31b-it:free`, só os disponíveis; sem nenhum, adia; teto diário `origin=memory` (`memory.steward_budget_usd`, padrão US$ 0,10).
+- **4a. Observações** (`memory/observations.py`) e **4b. sinais** (`memory/signals.py`, tabelas `signals` e `activity_days` no `facts.db`): PEP (aprovado/negado/sempre), `/undo`, desfazer da linha "aprendi", edição do Senhor por hash com diff de até 20 linhas, Esc + reformulação, pedido de reescrita, ritmo diário agregado.
+- **5. Transparência:** `● aprendi: <fato> · u desfaz` no fim do turno seguinte (gravada no transcript, reaparece ao reabrir); `u` na tela cheia e `/memory undo` em qualquer modo; "hoje aprendi" no cartão da daily.
+- **6. Diretivas:** `category=DIRECTIVE`; sem gatilho vão ao core; com gatilho exato ou `~tema` entram no turno que casa, como contexto não persistido.
+- **7. Recall fora do transcript (M-07):** `<recalled_context>` só nas chamadas do turno (`engine._with_recall`); o transcript guarda `meta {event: recall, refs: [...]}`. Eventos de tasks de fundo continuam persistidos (são parte da conversa), agora como `<background_events>`.
+- **8. Auto-recall:** fatos por FTS5 (`search_text`), escopo do projeto, sem os que já estão no core; `last_refs` alimenta o item 7.
+
+### Desvios e decisões tomadas na execução
+1. **Correção direta conta como fala explícita.** "Não, é Postgres 16" é o Senhor afirmando, não inferência: SUPERSEDE nasce CONFIRMED. Sem isso, o anti-poisoning bloquearia a própria correção do Senhor sobre um fato que ele confirmou. Preferências declaradas ("eu prefiro...") seguem PROVISIONAL (CA-20).
+2. **Inferência contra CONFIRMED vira pergunta na tela** (`! memória: 'x' está confirmado como ...; diga "na verdade, ..." e eu atualizo`). A fila de revisão no `/memory` é da Sprint 5.
+3. **Tecla `u` com guarda:** só com o input vazio, fora de turno e até 60 s depois da linha "aprendi"; fora disso `u` é texto. `/memory undo` cobre o modo clássico e o resto.
+4. **Gatilho semântico de diretiva sem embeddings:** `~tema` casa por sobreposição de palavras (metade dos termos). A similaridade por vetores entra com o modelo multilíngue da Sprint 5; o detector de saliência já aceita a função de similaridade.
+5. **Sinais no `facts.db`** (mesma máquina, 0600), não num banco novo.
+6. **`INFERRED` virou apelido de `PROVISIONAL`** no enum (mesmo valor): código e linhas antigas continuam válidos; `memorize` aceita os dois e ganhou `scope`.
+7. **Modelo do Mordomo:** a tabela Anthropic põe Sonnet em BALANCED; a "classe Haiku/Flash" do escopo foi fixada por lista explícita (Haiku 5.5, Gemini 2.0 Flash, reserva free), nunca Flash Lite nem local.
+8. **Teste da Sprint 3 dependia do dia real** (`test_resume_command_lists_filters_and_resumes` falhava a partir de 17/11): o relógio de teste agora também fixa a data do índice.
+
+### Validação
+- Suíte: 2574 testes passando (15 pulados), cobertura 93%; `ruff` e `mypy` limpos; auditoria de segurança verde.
+- Novos: `test_session_history_view.py` (13), `test_facts_v2.py` (9), `test_core_block.py` (5), `test_salience.py` (20), `test_observations.py` (15), `test_signals.py` (5), `test_steward.py` (7), `test_fact_evidence.py` (6), `test_live_memory.py` (6), `tests/memory_eval/test_memory_eval.py` (6); lab `test_resume.py` estendido (retomada mostra a conversa; daily com 300 turnos rola, Ctrl+O e busca acham o primeiro pedido).
+- **CA-09, CA-10, CA-18, CA-19, CA-20 e CA-26 ✅** (roteirizados). Daily de 300 turnos abre em menos de 300 ms (`test_fullscreen_opens_300_turns_fast_and_reaches_the_first`).
+- Pendente do Senhor: uma rodada real do Mordomo (`ORION_LIVE=1`, custo `origin=memory`); a avaliação de extração com modelo real é a CA-25 da Sprint 6.

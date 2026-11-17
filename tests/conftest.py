@@ -138,3 +138,6 @@ def _no_live_recall(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ORION_RECALL", "0")
     # Estágio 2 do classificador (ADR-046) desligado: não consome o provider roteirizado.
     monkeypatch.setenv("ORION_CLASSIFIER_MODEL", "0")
+    # Mordomo da Memória (ADR-050) sem modelo: não consome o provider roteirizado nem a rede.
+    # Testes do Mordomo injetam um modelo falso (``steward_model=``).
+    monkeypatch.setenv("ORION_STEWARD_MODEL", "0")

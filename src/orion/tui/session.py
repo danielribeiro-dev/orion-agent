@@ -93,6 +93,9 @@ from orion.governance.reversibility import ReversibilityEngine
 from orion.governance.rules import RuleSet, is_complex_command, rule_text_for
 from orion.hooks import HookRunner
 from orion.memory.auto_recall import AutoRecall
+from orion.memory.live import LiveMemory
+from orion.memory.models import FactStatus
+from orion.memory.steward import STEWARD_ORIGIN, StewardModel
 from orion.memory.timeline import TimelineManager
 from orion.plugins import discover_plugins
 from orion.runtime.local_provider import LocalRuntimeProvider
@@ -139,6 +142,7 @@ from orion.timeline.autocompact import (
     AutoCompactor,
     CompactionOutcome,
     compact_messages,
+    is_turn_start,
 )
 from orion.timeline.compactor import ContextCompactor, estimate_tokens
 from orion.tui.commands.base import BaseSlashCommand
@@ -283,6 +287,7 @@ class AgentSession:
         sink: SessionSink | None = None,
         origin: Origin = "user",
         daily: bool | None = None,
+        steward_model: StewardModel | None = None,
     ) -> None:
         # Sem console a sessão é headless (daemon): nada de modal no terminal (ADR-032).
         self.headless = console is None
@@ -342,6 +347,12 @@ class AgentSession:
             status_line=self.status_bar.render_bottom_bar,
         )
 
+        if hasattr(self.renderer, "on_record"):
+            self.renderer.on_record = self._record_display
+        self.tui: Any = None  # ``ScreenApp`` (tela cheia) quando houver
+        self.history_ready = False
+        """A interface já desenhou o histórico; trocas de sessão passam a redesenhá-lo (CA-26)."""
+
         self.history: list[LLMMessage] = []
         self.mention_tokens = 0
         self.tokens_in = self.tokens_out = self.tokens_cached = 0
@@ -351,6 +362,8 @@ class AgentSession:
         self.always_allowed: set[tuple[str, str]] = set()
         self._active_user_text = ""
         self._running: dict[str, str] = {}
+        self._params: dict[str, dict[str, Any]] = {}
+        self._turn_observed = False
 
         self.bus = EventBus()
         self.bus.subscribe(ActionEmitted)(self._on_action)
@@ -402,6 +415,7 @@ class AgentSession:
         self._parent_handle.runtime = self.runtime
         self.identity = self._open_identity()
         self.manifest = self._build_manifest()
+        self.memory = self._open_live_memory(steward_model)
         self.session_index = self._open_session_index()
         self.sessions = JsonlSessionStore(self.home / "sessions", self.workspace, index=self.session_index)
         self.nav = (
@@ -791,21 +805,28 @@ class AgentSession:
         ]
 
     def _build_manifest(self) -> Any:
+        """Core da memória (ADR-050): substitui o manifesto que só contava itens (M-04)."""
         try:
-            from orion.memory.manifest import CognitiveManifestGenerator
-            from orion.memory.models import FactStatus
+            from orion.memory.core_block import CoreBlock
 
-            confirmed = (
-                len(self.facts.search(status=FactStatus.CONFIRMED, limit=10_000)) if self.facts else 0
-            )
-            return CognitiveManifestGenerator.from_live_data(
-                project_root=self.workspace,
-                confirmed_facts_count=confirmed,
-                available_skills_count=len(self.skills.discovered_skills) if self.skills else 0,
-            )
+            return CoreBlock(self.facts, project=self.project_ref)
         except Exception as exc:
-            logger.warning("AgentSession: manifest indisponível: %s", exc)
+            logger.warning("AgentSession: core da memória indisponível: %s", exc)
             return None
+
+    @property
+    def project_ref(self) -> str | None:
+        """Escopo ``project`` dos fatos: o workspace, exceto em ``~`` (a vida, não um projeto)."""
+        return None if self.workspace == Path.home().resolve() else str(self.workspace)
+
+    def refresh_core(self) -> None:
+        """Novo core ao entrar numa sessão (congelado até a próxima, ADR-050)."""
+        refresh = getattr(self.manifest, "refresh", None)
+        if callable(refresh):
+            try:
+                refresh()
+            except Exception:
+                logger.exception("AgentSession: falha ao montar o core")
 
     @staticmethod
     def _open_identity() -> Any:
@@ -1255,17 +1276,23 @@ class AgentSession:
 
     async def _on_action(self, event: ActionEmitted) -> None:
         self._running[event.action_id] = event.tool
+        self._params[event.action_id] = dict(event.params)
         if event.tool in _MUTATING_TOOLS:
             self.tracker.begin(event.action_id, self._target_path(event.params))
         self.renderer.tool_started(event.tool, event.params, key=event.action_id)
 
     async def _on_observation(self, event: Observation) -> None:
         tool = self._running.pop(event.action_id, "")
+        params = self._params.pop(event.action_id, {})
         change = self.tracker.finish(event.action_id)
         diff = None
         if change is not None:
             diff = diff_texts(change.before or "", change.after, str(change.path))
             self._record_file_change(change)
+            if self.memory is not None and change.agent_id is None:
+                self.memory.agent_wrote(change.path, change.after)
+        if self.memory is not None:
+            self.memory.on_tool(tool, params, event.output or "", event.success)
         if tool in _MEMORY_TOOLS and event.success:
             self._sync_memory()
         self.renderer.tool_finished(
@@ -1308,6 +1335,9 @@ class AgentSession:
     def shutdown(self) -> None:
         """Encerra a sessão: hook SessionEnd e fechamento do cliente MCP."""
         self.fire_hook_sync("SessionEnd", {"reason": "exit"})
+        if self.memory is not None:
+            with contextlib.suppress(Exception):
+                self.memory.close()  # última execução do Mordomo (fechamento da sessão)
         # Cascata: a sessão acaba, as tasks e os loops de fundo acabam com ela (ADR-029).
         with contextlib.suppress(Exception):
             self.loops.stop_all()
@@ -1377,6 +1407,8 @@ class AgentSession:
             return f"falha ao restaurar: {exc}"
         if result is None:
             return None
+        if self.memory is not None:
+            self.memory.undone(f"snapshot {snapshot_id or 'último'}")
         return result.summary()
 
     async def undo_latest(self) -> str | None:
@@ -1391,6 +1423,8 @@ class AgentSession:
         path = change.path
         if path.is_relative_to(self.workspace):
             path = path.relative_to(self.workspace)
+        if self.memory is not None:
+            self.memory.undone(f"edição de {path}")
         return f"Desfeito: {path}"
 
     async def _classifier_model(self, system: str, user: str) -> str:
@@ -1492,7 +1526,9 @@ class AgentSession:
         finally:
             self.status_bar.awaiting = False
             self.renderer.resume()
+        subject = f"{action.tool} {key[1]}".strip()
         if decision == "a":
+            self._memory_signal("always", subject)
             if plain:
                 self._remember_allow(action, key)
             elif rememberable:  # fora do escopo e não sensível: "sempre" vale para a pasta
@@ -1500,6 +1536,7 @@ class AgentSession:
             return True  # sudo e sensível valem uma vez: "a" equivale a "y"
         if isinstance(decision, dict):
             return decision
+        self._memory_signal("approved" if decision == "y" else "denied", subject)
         return decision == "y"
 
     def _open_trust_ledger(self) -> Any:
@@ -1618,11 +1655,17 @@ class AgentSession:
             content = f"{content}\n\n{mcp_blocks}"
         if self._turn_images and self._resolve_model()[0].provider != ProviderName.ANTHROPIC:
             self.renderer.warn("Imagem anexada ignorada: apenas modelos Anthropic recebem imagens.")
-        recalled = await self.recall.recall(text, self.session_id)
+        recalled = await self.recall.recall(text, self.session_id, exclude=self._core_fact_ids())
         self._show_recall_notice()
         self.last_recall_tokens = estimate_tokens(recalled) if recalled else 0
-        if background := self._take_model_notes():
-            recalled = f"{recalled}\n\n{background}".strip() if recalled else background
+        refs = list(getattr(self.recall, "last_refs", []) or [])
+        if directives := self._directive_block(text):
+            recalled = f"{directives}\n\n{recalled}".strip() if recalled else directives
+        background = self._take_model_notes()  # parte da conversa: persistido (não é recall)
+        if refs:
+            # M-07: o recall vai na chamada e não fica no transcript; só a referência fica.
+            self._persist(TranscriptEntry.of_meta(event="recall", refs=refs[:50]))
+        self._turn_observed = False
         engine = ReActEngine(
             event_bus=self.bus,
             llm=self._llm,
@@ -1635,7 +1678,7 @@ class AgentSession:
             system_extra=self.system_extra,
             project_context=self.project_context,
             prepare_messages=self.autocompact,
-            on_message=lambda message: self._persist(TranscriptEntry.of_message(message)),
+            on_message=self._on_engine_message,
         )
         self.status_bar.is_busy = True
         await self._log_timeline("user", "user", text)
@@ -1645,13 +1688,15 @@ class AgentSession:
         succeeded = False
         try:
             answer = await engine.run(
-                content, history=self.history, context=recalled, images=self._turn_images
+                content, history=self.history, context=recalled, images=self._turn_images, notes=background
             )
             succeeded = True
         except asyncio.CancelledError:
             # A conversa permanece válida (tool_use pendentes foram fechados): preserva o contexto.
             self.history = engine.messages
             self._pending_switch = None
+            if self.memory is not None:
+                self.memory.interrupted(text)  # Esc + reformulação vira sinal (ADR-050)
             raise
         except PromptInjectionSuspected:
             self.renderer.error("Entrada bloqueada: padrão de injeção de prompt detectado.")
@@ -1686,8 +1731,168 @@ class AgentSession:
         await self._log_timeline("assistant", "agent", answer)
         await self.recall.remember(f"Pedido: {text}\nResposta: {answer[:800]}", self.session_id)
         self._show_recall_notice()
+        self._end_memory_turn()
         self._apply_pending_switch()
         return answer
+
+    # ── Memória viva (ADR-050) ──────────────────────────────────────
+
+    def _open_live_memory(self, model: StewardModel | None) -> LiveMemory | None:
+        """Mordomo, saliência, sinais e observações; desligado sem ``facts.db``."""
+        if self.facts is None:
+            return None
+        memory_settings = self.settings.effective.memory
+        if model is None and os.environ.get("ORION_STEWARD_MODEL", "1") != "0":
+            model = self._steward_model
+        self.budget.origin_budget_usd.setdefault(STEWARD_ORIGIN, memory_settings.steward_budget_usd)
+        try:
+            live = LiveMemory(
+                self.facts,
+                project=self.project_ref,
+                core_text=lambda: self.manifest.render() if self.manifest is not None else "",
+                model=model if memory_settings.steward else None,
+                threshold=memory_settings.salience_threshold,
+                enabled=os.environ.get("ORION_MEMORY", "1") != "0",
+            )
+        except Exception as exc:
+            logger.warning("AgentSession: memória viva indisponível: %s", exc)
+            return None
+        live.session_id = self.session_id
+        if hasattr(self.recall, "project"):
+            self.recall.project = self.project_ref
+        return live
+
+    def _steward_candidates(self) -> list[ModelSpec]:
+        """Classe Haiku/Flash, com reserva free; nunca cai em silêncio para FAST fraco ou local."""
+        ids = [self.settings.effective.memory.steward_model] if self.settings.effective.memory.steward_model else []
+        ids += ["claude-haiku-5-5", "google/gemini-2.0-flash", "google/gemma-4-31b-it:free"]
+        specs: list[ModelSpec] = []
+        for model_id in dict.fromkeys(i for i in ids if i):
+            spec = self.registry.get(model_id)
+            if spec is not None and not spec.is_local and self._model_available(spec):
+                specs.append(spec)
+        return specs
+
+    async def _steward_model(self, system: str, user: str) -> str:
+        """Uma chamada do Mordomo (``origin=memory``, teto diário próprio); sem modelo, adia."""
+        candidates = self._steward_candidates()
+        if not candidates:
+            raise RuntimeError("nenhum modelo adequado para o Mordomo (adiado)")
+        last: Exception | None = None
+        for spec in candidates:
+            try:
+                self.budget.check(origin=STEWARD_ORIGIN)
+                request = LLMRequest(
+                    model=spec.id,
+                    messages=[
+                        LLMMessage(role=MessageRole.SYSTEM, content=system),
+                        LLMMessage(role=MessageRole.USER, content=user),
+                    ],
+                    max_tokens=1200,
+                    complexity_tier=ComplexityTier.BALANCED,
+                    extra_params=self._extra_params(spec),
+                )
+                started = time.monotonic()
+                text = ""
+                usage: TokenUsage | None = None
+                async for chunk in self._provider_factory(spec).stream(request):
+                    text += chunk.delta
+                    if chunk.usage is not None:
+                        usage = chunk.usage
+                self.ledger.record_turn_cost(
+                    provider=spec.provider,
+                    model=spec.id,
+                    usage=usage or self._estimate_usage(request.messages, text, 0),
+                    routing_mode="memory",
+                    complexity=ComplexityTier.BALANCED,
+                    task_id=self.session_id,
+                    latency_ms=(time.monotonic() - started) * 1000,
+                    origin=STEWARD_ORIGIN,
+                )
+                return text
+            except BudgetExceededError:
+                raise
+            except Exception as exc:  # 429, rede: tenta o próximo da mesma classe
+                last = exc
+        raise RuntimeError(f"Mordomo sem resposta: {last}")
+
+    def _on_engine_message(self, message: LLMMessage) -> None:
+        """Grava cada mensagem e alimenta o delta do Mordomo (pedido e resposta final)."""
+        try:
+            index = self.sessions.append(self.session_id, TranscriptEntry.of_message(message))
+        except Exception:
+            logger.exception("AgentSession: falha ao gravar o transcript")
+            index = None
+        if self.memory is None:
+            return
+        if message.role == MessageRole.USER and not self._turn_observed and is_turn_start(message):
+            self._turn_observed = True
+            self.memory.on_user(self._active_user_text, index)
+        elif message.role == MessageRole.ASSISTANT and not any(b.type == "tool_use" for b in message.blocks):
+            text = "".join(b.text or "" for b in message.blocks if b.type == "text")
+            self.memory.on_answer(text, index)
+
+    def _memory_signal(self, decision: str, subject: str) -> None:
+        if self.memory is not None:
+            self.memory.pep_decision(decision, subject)
+
+    def _core_fact_ids(self) -> frozenset[int]:
+        ids = getattr(self.manifest, "fact_ids", None)
+        return ids if isinstance(ids, frozenset) else frozenset()
+
+    def _directive_block(self, text: str) -> str:
+        """Diretivas com gatilho que casa com o pedido (determinístico, zero token)."""
+        if self.memory is None:
+            return ""
+        matched = self.memory.directives_for(text)
+        if not matched:
+            return ""
+        lines = ["Active standing directives (set by the user; follow them, mutations still pass the PEP):"]
+        lines += [f"- {' '.join(f.value.split())}" for f in matched[:5]]
+        return "\n".join(lines)
+
+    def _end_memory_turn(self) -> None:
+        """Linha "aprendi" do que o Mordomo gravou e disparo da próxima execução."""
+        if self.memory is None:
+            return
+        learned = self.memory.take_learned()
+        for item in learned:
+            label = f"{item.key} = {item.value}" if item.status == FactStatus.CONFIRMED else f"{item.key} = {item.value} (provisório)"
+            show = getattr(self.renderer, "learned", None)
+            if callable(show):
+                show(label)
+            else:
+                self.renderer.agent_line(f"● aprendi: {label}")
+        if learned:
+            self._note_learned_on_daily([f"{i.key} = {i.value}" for i in learned])
+            self.refresh_context_display()
+        for question in self.memory.take_questions():
+            self.renderer.warn(f"memória: {question}")
+        self.memory.end_turn()
+
+    def _note_learned_on_daily(self, items: list[str]) -> None:
+        """"Hoje aprendi" no cartão da daily (daemon e voz não mostram a linha)."""
+        if self.nav is None or not self.daily_id:
+            return
+        try:
+            record = self.nav.index.get(self.daily_id)
+            if record is None:
+                return
+            card = dict(record.card or {})
+            card["learned"] = (list(card.get("learned") or []) + items)[-20:]
+            self.nav.index.set_card(self.daily_id, card)
+        except Exception:
+            logger.debug("AgentSession: cartão da daily não atualizado", exc_info=True)
+
+    def undo_learned(self) -> str:
+        """``u``/``desfazer`` da linha "aprendi": DEPRECATED com ``source=user``."""
+        if self.memory is None:
+            return "Memória indisponível."
+        undone = self.memory.undo_learned()
+        if not undone:
+            return "Nada aprendido para desfazer."
+        self._sync_memory()
+        return "Esquecido: " + "; ".join(undone)
 
     def _show_recall_notice(self) -> None:
         """Aviso único da memória (ex.: modelo de embeddings ausente, ADR-040)."""
@@ -1784,6 +1989,8 @@ class AgentSession:
         )
         self.history = replay(entries)
         self.tracker.changes.clear()
+        self.refresh_core()
+        self._redraw_history()
         title = f"'{record.display_title}'" if record else session_id[:8]
         return f"Sessão {title} ({session_id[:8]}) retomada: {len(user_turns(entries))} pedido(s), {len(self.history)} mensagem(ns)."
 
@@ -1814,12 +2021,15 @@ class AgentSession:
     ) -> None:
         self.session_id = session_id
         self.pep.session_id = session_id
+        memory: LiveMemory | None = getattr(self, "memory", None)
+        if memory is not None:
+            memory.session_id = session_id
         self.session_kind = kind
         self.daily_id = daily_id
         self.parent_session_id = parent_id
         self._follow_today = follow_today
 
-    def _apply_switch(self, switch: SessionSwitch) -> str:
+    def _apply_switch(self, switch: SessionSwitch, echo: str = "") -> str:
         """Passa a conversa para outra sessão; grava a semente e as mensagens acrescentadas."""
         self._set_active(
             switch.session_id,
@@ -1832,15 +2042,69 @@ class AgentSession:
         self.tracker.changes.clear()
         if switch.seed is not None:
             self._persist(TranscriptEntry.of_compact(switch.seed))
+        if switch.append:
+            # Mensagens de contexto (checkpoint do /merge) não são pedidos do Senhor: na tela
+            # viram um bloco recolhido.
+            first = switch.append[0].text.strip()
+            self._persist(
+                TranscriptEntry.of_meta(
+                    event="context_note",
+                    count=len(switch.append),
+                    label=first.splitlines()[0][:80] if first else "nota de contexto",
+                    text=first,
+                )
+            )
         for message in switch.append:
             self._persist(TranscriptEntry.of_message(message))
         self.session_notice = switch.notice
+        self.refresh_core()
+        self._redraw_history(echo)
         return switch.notice
 
-    def _attach_daily(self) -> str:
+    def _attach_daily(self, echo: str = "") -> str:
         """TUI em ``~``, ``--daily``, daemon e voz: a conversa é a daily do dia."""
         assert self.nav is not None
-        return self._apply_switch(self.nav.daily_switch())
+        return self._apply_switch(self.nav.daily_switch(), echo)
+
+    # ── Histórico visível (CA-26) ───────────────────────────────────
+
+    def _record_display(self, method: str, args: dict[str, Any]) -> None:
+        """Linha de interface (aviso, PEP, rodapé) que deve reaparecer ao reabrir a sessão."""
+        self._persist(TranscriptEntry.of_meta(display=method, args=args))
+
+    def show_history(self, *, reset: bool = False) -> None:
+        """Desenha a sessão ativa inteira, das entradas cruas do JSONL, sem chamar o modelo.
+
+        Único ponto que redesenha: abertura da TUI, ``/resume``, ``--resume``/``--continue``,
+        troca de thread, ``/merge`` e virada do dia.
+        """
+        from orion.sessions.transcript import history_view
+        from orion.tui.history import blob_diff, print_history
+
+        self.history_ready = True
+        try:
+            entries = self.sessions.load(self.session_id) if self.sessions.exists(self.session_id) else []
+        except Exception:
+            logger.exception("AgentSession: histórico ilegível")
+            entries = []
+        turns = history_view(entries)
+        diff_for = blob_diff(self.sessions, self.session_id)
+        load = getattr(self.tui, "load_history", None)
+        if callable(load):
+            load(turns, diff_for, reset=reset)
+            return
+        if not hasattr(self.renderer, "history_user"):
+            return  # sinks remotos (daemon): o cliente anexado tem a própria tela
+        if reset and self.console.is_terminal:
+            self.console.clear()
+        print_history(self.renderer, turns, diff_for)
+
+    def _redraw_history(self, echo: str = "") -> None:
+        if not self.history_ready:
+            return  # a interface ainda vai desenhar (abertura): nada a refazer
+        self.show_history(reset=True)
+        if echo and self.tui is not None:
+            self.renderer.history_user(echo)  # type: ignore[attr-defined]  # pedido que causou a virada
 
     @property
     def session_title(self) -> str:
@@ -1854,7 +2118,7 @@ class AgentSession:
         try:
             state = self.nav.dailies.ensure()
             if self.session_kind == "daily" and self._follow_today and state.today.id != self.session_id:
-                self.renderer.warn(f"Virada do dia: {self._attach_daily()}")
+                self.renderer.warn(f"Virada do dia: {self._attach_daily(echo=text)}")
             self.nav.ensure_registered(
                 self.session_id,
                 kind=self.session_kind,

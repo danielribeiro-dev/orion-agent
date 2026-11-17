@@ -187,6 +187,14 @@ class MemorySettings(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     day_starts_at: str = Field(default="04:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    salience_threshold: float = Field(default=1.0, ge=0.1, le=10.0)
+    """Saliência acumulada que dispara o Mordomo da Memória (ADR-050)."""
+    steward: bool = True
+    """Mordomo em segundo plano; ``false`` desliga a escrita automática de fatos."""
+    steward_model: str | None = None
+    """Modelo do Mordomo (classe Haiku/Flash); vazio usa o tier BALANCED barato do router."""
+    steward_budget_usd: float = Field(default=0.10, ge=0.0, le=5.0)
+    """Teto diário do Mordomo (``origin=memory`` no ``BudgetGuard``)."""
 
 
 class Settings(BaseModel):

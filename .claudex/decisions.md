@@ -493,6 +493,7 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
   13. **Turnos indexados** em FTS5 (e vetores quando houver modelo), stemmer leve PT-BR sem modelo, e oferta única do modelo multilíngue na primeira sessão (o "s" do Senhor é a ação explícita do ADR-040).
   14. **Purge:** esquecer continua reversível; `purge` confirmado apaga de todos os índices.
   15. **Qualidade provada:** avaliação ao vivo opt-in da extração (precisão >= 0,90, recall >= 0,80, zero CONFIRMED indevido) é critério de fechamento da versão.
+* **Implementação (17/11/2026, Sprint 4):** correção direta do Senhor ("não, é X") conta como fala explícita e nasce CONFIRMED (sem isso o anti-poisoning bloquearia a própria correção); inferência contra CONFIRMED vira pergunta na tela até a fila do `/memory` (Sprint 5); `INFERRED` é apelido de `PROVISIONAL`; o Mordomo roda num `ThreadExecutor` próprio com modelo de lista explícita (Haiku 5.5, Gemini 2.0 Flash, reserva free) e teto `origin=memory`; sinais ficam no `facts.db`; o recall não é persistido, mas eventos de tasks de fundo são (`<background_events>`); `u` desfaz só com input vazio e até 60 s após a linha "aprendi".
 
 ### ADR-051: Sessões indexadas, daily e threads [v0.5.3]
 * **Status:** Aprovado (16/11/2026, com o plano da v0.5.3). Emenda o ADR-011 (branches persistidos).

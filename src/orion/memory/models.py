@@ -77,20 +77,53 @@ class HybridSearchResult(BaseModel):
 
 
 class FactStatus(StrEnum):
-    """Anti-poisoning state machine for structured facts."""
+    """Máquina de estados anti-poisoning dos fatos (v0.5.3: INFERRED virou PROVISIONAL, ADR-050)."""
 
-    CONFIRMED = "CONFIRMED"   # Explicitly validated by the user — immovable
-    INFERRED = "INFERRED"     # Derived by the agent from context — may be promoted
-    DEPRECATED = "DEPRECATED"  # Marked as obsolete — never promoted back
+    CONFIRMED = "CONFIRMED"  # pedido explícito do Senhor ou 3 sessões distintas de falas dele
+    PROVISIONAL = "PROVISIONAL"  # inferência: nunca sobrescreve CONFIRMED
+    DEPRECATED = "DEPRECATED"  # obsoleto; não volta por inferência
+    INFERRED = "PROVISIONAL"  # apelido da v0.2.0 (mesmo valor): código antigo continua valendo
+
+    @classmethod
+    def _missing_(cls, value: object) -> FactStatus | None:
+        if isinstance(value, str) and value.strip().upper() == "INFERRED":
+            return cls.PROVISIONAL  # linhas e chamadas antigas
+        return None
 
 
 class FactCategory(StrEnum):
-    """Semantic category for structured facts."""
+    """Sugestões de categoria; desde a v0.5.3 a categoria é texto livre (M-11)."""
 
     USER_PREFERENCE = "USER_PREFERENCE"
     PROJECT_ARCHITECTURE = "PROJECT_ARCHITECTURE"
     CODING_STANDARD = "CODING_STANDARD"
     INFRASTRUCTURE = "INFRASTRUCTURE"
+    IDENTITY = "IDENTITY"
+    DIRECTIVE = "DIRECTIVE"
+
+
+def normalize_category(raw: str | None) -> str:
+    """Categoria aberta: ``"preferência de editor"`` -> ``"PREFERÊNCIA_DE_EDITOR"``; vazio -> ``GENERAL``."""
+    text = "_".join(str(raw or "").strip().upper().replace("-", " ").split())
+    return text[:48] or "GENERAL"
+
+
+class FactScope(StrEnum):
+    """Onde o fato vale (ADR-050): o Senhor, uma organização, um projeto, esta máquina."""
+
+    GLOBAL = "global"
+    ORG = "org"
+    PROJECT = "project"
+    DEVICE = "device"
+
+
+class FactSource(StrEnum):
+    """De onde veio: fala do Senhor, Mordomo, leitura local de tool, importação."""
+
+    USER = "user"
+    STEWARD = "steward"
+    TOOL = "tool"
+    IMPORT = "import"
 
 
 class ToolMasteryLevel(StrEnum):
@@ -141,18 +174,45 @@ class EnvironmentTelemetry(BaseModel):
     headroom_safe: bool  # True when ram_free_gb >= 1.5
 
 
+def _utcnow() -> datetime:
+    from datetime import UTC
+
+    return datetime.now(UTC)
+
+
 class FactEntry(BaseModel):
     """Sphere 4 — project_decisions: a typed, anti-poisoned structured fact / ADR."""
 
     id: int | None = None
-    key: str  # Unique identifier for the fact (e.g., "python_version", "db_engine")
+    key: str  # identificador estável (``python_version``, ``db_engine``, ``user.call_sign``)
     value: str
-    category: FactCategory
-    status: FactStatus = FactStatus.INFERRED
+    category: str = FactCategory.USER_PREFERENCE.value
+    """Texto livre normalizado (``FactCategory`` traz as sugestões)."""
+    status: FactStatus = FactStatus.PROVISIONAL
     confidence: float = Field(ge=0.0, le=1.0, default=0.5)
-    source: str = "agent"  # "agent" | "user" | "file_sync"
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    source: str = FactSource.STEWARD.value  # user | steward | tool | import
+    scope: FactScope = FactScope.GLOBAL
+    scope_ref: str | None = None
+    """Projeto (caminho do workspace), organização ou máquina a que o fato se refere."""
+    evidence_count: int = 0
+    session_id: str | None = None
+    trigger: str | None = None
+    """Diretivas: gatilho exato (``"deploy"``) ou ``"~texto"`` para gatilho semântico."""
+    valid_from: datetime | None = None
+    valid_to: datetime | None = None
+    supersedes: int | None = None
+    superseded_by: int | None = None
+    created_at: datetime = Field(default_factory=_utcnow)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _category(cls, value: Any) -> str:
+        return normalize_category(value)
+
+    @property
+    def is_current(self) -> bool:
+        return self.valid_to is None and self.status != FactStatus.DEPRECATED
 
 
 class CognitiveManifest(BaseModel):
