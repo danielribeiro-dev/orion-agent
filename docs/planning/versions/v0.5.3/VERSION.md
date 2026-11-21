@@ -79,10 +79,12 @@ Até a Sprint 1, o `CLAUDE.md` atual continua valendo.
 | **Sprint 2** | Classificador e reversibilidade | Faixas, classificador em dois estágios, snapshot/`/undo`, aprovação por intenção, modos, blocklist, Inbox, auditoria | [`sprint-2.md`](sprints/sprint-2.md) | ✅ |
 | **Sprint 3** | Sessões e daily | `sessions.db`, títulos, daily e virada, threads e `session_branch`, `/resume` por data, migração | [`sprint-3.md`](sprints/sprint-3.md) | ✅ |
 | **Sprint 4** | Escrita e core | Histórico visível ao entrar numa sessão, core congelado, detector de saliência, Mordomo com evidência ancorada, observações locais, sinais implícitos, fatos com escopo/proveniência/tempo, diretivas, "aprendi · desfazer" | [`sprint-4.md`](sprints/sprint-4.md) | ✅ |
+| **Sprint 4.1** | Modelos por função e correções da rodada real | 4.1A: catálogo vivo, política de modelos por função (`billing: free\|paid`), segundo plano sem insistência, R-17, falha visível, avaliação dos free. 4.1B: desfazer que pega, `memorize` visível, thread com contexto, autoproteção, modo no `/undo` | [`sprint-4.1.md`](sprints/sprint-4.1.md) | 📋 |
 | **Sprint 5** | Consolidação e recall | Cartões, rollups, Reflector, pendências proativas, perfil do Senhor, turnos indexados, PT-BR sem modelo, oferta do modelo multilíngue, `sqlite-vec`, `session_search`, `/memory` editar/esquecer/purge | [`sprint-5.md`](sprints/sprint-5.md) | 📋 |
-| **Sprint 6** | Núcleo enxuto e prova | Tools adiadas, cache, R-17, suíte `tests/memory_eval/`, avaliação ao vivo da extração, rodada real | [`sprint-6.md`](sprints/sprint-6.md) | 📋 |
+| **Sprint 6** | Núcleo enxuto e prova | Tools adiadas, cache, suíte `tests/memory_eval/`, avaliação ao vivo da extração, rodada real | [`sprint-6.md`](sprints/sprint-6.md) | 📋 |
 
 Ordem: 1 → 2 (governança) e 3 → 4 → 5 (memória) são duas trilhas; a 3 pode começar depois da 1. A 6 fecha a versão.
+**Emenda (20/11/2026):** a rodada real depois da Sprint 4 ([`rodada-real-sprint4.md`](rodada-real-sprint4.md)) mostrou o Mordomo e o classificador sem modelo. A Sprint 4.1 entra entre a 4 e a 5, seguida da [`rodada-real-2.md`](rodada-real-2.md); a Sprint 5 só começa depois dessa rodada analisada.
 
 ---
 
@@ -115,6 +117,10 @@ src/orion/memory/profile.py                 [novo]  perfil semanal do Senhor com
 src/orion/memory/ptbr.py                    [novo]  stemmer leve PT-BR para FTS5                                     S5
 src/orion/core/engine.py                    [mod]   core no system, recall fora do transcript, tools adiadas       S4, S6
 src/orion/core/identity.py                  [mod]   preâmbulo enxuto + princípio ADR-027                           S6
+src/orion/gateway/catalog.py                [novo]  catálogo vivo do OpenRouter (cache diário, gone, spec dinâmica)  S4.1
+src/orion/gateway/model_policy.py           [novo]  cadeias por função (memory, classifier, subagent), billing     S4.1
+src/orion/gateway/registry.py               [mod]   IDs corrigidos contra o catálogo de 20/11                        S4.1
+src/orion/agents/runner.py                  [mod]   R-17: próximo candidato do mesmo tier em 429 ou ID morto        S4.1
 ```
 
 ---
@@ -148,6 +154,17 @@ src/orion/core/identity.py                  [mod]   preâmbulo enxuto + princíp
 | CA-24 | Purge | `/memory purge` apaga fato, evidências, vetores, FTS e menções no perfil; auditoria sem conteúdo | `tests/unit/test_memory_purge.py` | 📋 |
 | CA-25 | Extração ao vivo | 30 diálogos PT-BR: precisão >= 0,90, recall >= 0,80, CONFIRMED indevido = 0, fato de web = 0, custo <= US$ 0,50 | `ORION_LIVE=1 pytest -m live tests/memory_eval/live` | 📋 |
 | CA-26 | Histórico ao entrar | Ao entrar numa sessão (daily, `/resume`, troca de thread, virada), a tela recarrega a conversa inteira desde o primeiro pedido, inclusive o que foi compactado, sem chamada ao modelo; daily com 300 turnos abre em menos de 300 ms | `tests/unit/test_session_history_view.py` + lab | ✅ |
+| CA-27 | Modo free | Com `models.billing = "free"`, Mordomo, classificador e subagents só chamam `:free` ou local; zero custo `origin=memory\|classifier\|subagent` | `tests/unit/test_model_policy.py` + ledger na rodada 2 | 📋 |
+| CA-28 | Troca por configuração | `billing = "paid"` ou `models.roles` trocam as cadeias sem mudar código; ID fora do registro e presente no catálogo funciona | `tests/unit/test_model_policy.py`, `test_catalog.py` | 📋 |
+| CA-29 | Catálogo vivo | ID fora do catálogo sai das cadeias e aparece no `/doctor`; partida offline não bloqueia; todo ID do registro existe no snapshot | `tests/unit/test_catalog.py`, `test_registry_ids.py` | 📋 |
+| CA-30 | 429 em segundo plano | Uma tentativa por candidato, cooldown de 10 min, Mordomo adia, classificador pergunta uma vez, subagent tenta o próximo do mesmo tier (R-17) e falha explicando | `tests/unit/test_background_retry.py`, `test_subagent_fallback.py` | 📋 |
+| CA-31 | Falha visível | Função sem modelo mostra `memória ✖`/`classificador ✖` na barra e o estado de cada ID no `/doctor` | `tests/unit/test_doctor_models.py` + lab | 📋 |
+| CA-32 | Desfazer pega | Depois de desfazer "me chame de Chefe" e reabrir a sessão, nada de "Chefe" no core nem no auto-recall, e o Senhor é tratado por "Senhor" | `tests/memory_eval/` + rodada 2 | 📋 |
+| CA-33 | `memorize` visível | Fato gravado pela tool mostra `● aprendi`, abre com detalhes e é desfeito por `u` e `/memory undo` | `tests/unit/test_memorize_visible.py` | 📋 |
+| CA-34 | Thread com contexto | TUI num repo retoma a thread do workspace com atividade nas últimas 6 h; thread nova nasce com a semente da daily (até 300 tokens, sem LLM) | `tests/unit/test_thread_resume.py` + rodada 2 | 📋 |
+| CA-35 | Autoproteção | `pkill -f orion`, `killall orion-agent` e `kill` no PID do ORION ou do pai são bloqueados em todos os modos; `orion` interativo dentro de `run_command` é recusado | `tests/unit/test_self_protection.py` | 📋 |
+| CA-36 | `sudo` sem corte | Espera no pedido de senha não conta para o timeout do `run_command` | `tests/unit/test_run_command_askpass_timeout.py` + rodada 2 | 📋 |
+| CA-37 | Avaliação dos free | Candidatos free do Mordomo e do classificador pontuados ao vivo (no máximo 40 requisições, US$ 0); ordem das cadeias registrada | `ORION_LIVE=1 pytest -m live tests/memory_eval/live/test_free_models.py` | 📋 |
 | CA-17 | Rodada real | Sessão real de 1 dia útil com memória, sudo e web | manual, `ORION_LIVE=1`, teto no `BudgetGuard` | 📋 |
 
 ---
@@ -180,4 +197,6 @@ src/orion/core/identity.py                  [mod]   preâmbulo enxuto + princíp
 | Snapshot enche o disco | Teto de tamanho e retenção de 7 dias; acima do teto, a ação sobe para Nuclear |
 | Migração quebra sessões e fatos antigos | Migração idempotente com backup em `~/.orion/backup/v0.5.2/` antes de tocar nos bancos |
 | Modelo multilíngue maior (~220 MB) | Download só por `/memory model install` (ADR-040); BM25 continua funcionando sem ele |
+| Modelos free saem do catálogo ou saturam | Catálogo vivo marca `gone`; cadeias com 2 a 4 reservas de famílias estáveis; cooldown em 429; falha visível; troca para pago por configuração (ADR-053) |
+| Mordomo free grava segredo | Hoje só o modelo barra; redação determinística recomendada para a Sprint 5 (pendência da 4.1) |
 | polkit indisponível (sem agente gráfico) | PAM do usuário com overlay; sem display e sem TTY, Inbox (nunca execução) |

@@ -337,6 +337,7 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
   3. **Sem downgrade silencioso (CA-11):** agentes read-only podem cair para modelo local; agentes com tools mutantes exigem tier efetivo ≥ `balanced`; sem candidato adequado a task falha explicando. O modelo efetivo é gravado no registro e reutilizado na retomada.
   4. Formato do agente versionado (`schema_version`); leitor também aceita `.claude/agents/*.md`. `memory` é enum (`none|read|scoped:<escopo>`) para encaixar nos escopos da Memória Viva (ADR-027).
 * **Consequências:** Trocar ou adicionar provedor não altera `agents/`; novos executores (daemon, remoto) e agentes auto-criados (v1.5.0) usam o mesmo contrato.
+* **Emenda [v0.5.3] (20/11/2026, ADR-053):** a lista de candidatos de um tier passa a vir da política de modelos por função (`subagent`). Trocar de candidato dentro da mesma cadeia e do mesmo tier, por 429 ou ID morto, **não** é downgrade; rebaixar o tier ou cair de free para pago continua proibido.
 
 ### ADR-032: Daemon Opt-in, IPC por Socket Unix e Roteador de Saída
 * **Status:** Aprovado (09/11/2026)
@@ -494,6 +495,7 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
   14. **Purge:** esquecer continua reversível; `purge` confirmado apaga de todos os índices.
   15. **Qualidade provada:** avaliação ao vivo opt-in da extração (precisão >= 0,90, recall >= 0,80, zero CONFIRMED indevido) é critério de fechamento da versão.
 * **Implementação (17/11/2026, Sprint 4):** correção direta do Senhor ("não, é X") conta como fala explícita e nasce CONFIRMED (sem isso o anti-poisoning bloquearia a própria correção); inferência contra CONFIRMED vira pergunta na tela até a fila do `/memory` (Sprint 5); `INFERRED` é apelido de `PROVISIONAL`; o Mordomo roda num `ThreadExecutor` próprio com modelo de lista explícita (Haiku 5.5, Gemini 2.0 Flash, reserva free) e teto `origin=memory`; sinais ficam no `facts.db`; o recall não é persistido, mas eventos de tasks de fundo são (`<background_events>`); `u` desfaz só com input vazio e até 60 s após a linha "aprendi".
+* **Emenda (20/11/2026, ADR-053):** a lista fixa do Mordomo (Haiku 5.5, Gemini 2.0 Flash, reserva free) não funcionou na rodada real: Gemini 2.0 saiu do catálogo e a reserva estava saturada. O modelo do Mordomo passa a vir da função `memory` da política de modelos, free por padrão enquanto `models.billing = "free"`. "Classe Haiku/Flash" vira requisito de capacidade (saída JSON ou tools, qualidade medida no CA-37), não um ID.
 
 ### ADR-051: Sessões indexadas, daily e threads [v0.5.3]
 * **Status:** Aprovado (16/11/2026, com o plano da v0.5.3). Emenda o ADR-011 (branches persistidos).
@@ -507,3 +509,16 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
 * **Contexto:** O primeiro "pong" custou 14.871 tokens de prompt (R-16), quase tudo schemas de tools.
 * **Decisão:** (1) Só um núcleo de tools com schema completo; as demais aparecem por nome e uma linha, e `tool_search` carrega o schema sob demanda. (2) Ordem estável do prompt (preâmbulo → core congelado → instruções do projeto → tools) com marcadores de cache nos providers que suportam. (3) Meta: primeiro turno < 6k tokens, verificada em teste. (4) Subagent em 429 tenta outro modelo free do mesmo tier (R-17), sem baixar de tier.
 * **Consequências:** Uma ida extra ao modelo quando uma tool adiada é usada pela primeira vez na sessão.
+* **Emenda (20/11/2026):** o item (4), R-17, foi para a Sprint 4.1 e é implementado pela política de modelos do ADR-053.
+
+### ADR-053: Política de modelos por função e catálogo vivo [v0.5.3]
+* **Status:** Aprovado (20/11/2026, com o plano da Sprint 4.1).
+* **Contexto:** Na rodada real de 20/11, o Mordomo e o classificador nunca chamaram um modelo. Os IDs estavam fixos no código e já tinham saído do OpenRouter (Gemini 2.0), e a reserva free estava saturada; a falha foi silenciosa. 15 dos 19 IDs do OpenRouter no registro não existiam no catálogo, em parte por formato (`claude-haiku-5.5` com ponto). O `models.prefer_free` só valia para o roteamento automático e para os subagents. O Senhor quer modelos free nas funções de segundo plano enquanto a conta não é abastecida, e pagos depois, só por configuração.
+* **Decisão:**
+  1. **Funções:** `memory`, `classifier` e `subagent` (`loop`, `cron` e `daemon` herdam `subagent`) resolvem o modelo por `ModelPolicy.chain(função[, tier])`. O modelo principal (`model`) fica fora da política.
+  2. **`models.billing: free|paid`:** em `free`, as cadeias só têm `:free` ou local, e uma função de segundo plano nunca chama modelo pago (invariante testada). Em `paid`, a cadeia paga padrão leva a free como reserva. `models.roles.<função>` sobrescreve a cadeia. `prefer_free` vira alias (`true` = `free`).
+  3. **Reservas duráveis:** as cadeias free padrão usam famílias estáveis (Google Gemma, NVIDIA Nemotron), sem `preview` e com três meses ou mais no catálogo; a ordem é medida por uma avaliação ao vivo de custo zero.
+  4. **Catálogo vivo:** o ORION lê o catálogo público do OpenRouter (sem chave e sem dado do Senhor) no máximo uma vez por dia, em segundo plano, com cache em `~/.orion/cache/`. ID ausente vira `gone` e sai das cadeias. ID citado nos settings e ausente do registro estático ganha spec dinâmica do catálogo.
+  5. **Segundo plano não insiste:** uma tentativa por candidato, cooldown de 10 min em 429 (compartilhado entre funções), ID inválido marcado `gone`. Cadeia esgotada: o Mordomo adia, o classificador pergunta, o subagent falha explicando o que tentou.
+  6. **Falha visível:** marcador na barra de status e seção "Modelos por função" no `/doctor`.
+* **Consequências:** Trocar entre free e pago é uma linha no `settings.json`; IDs aposentados deixam de quebrar funções em silêncio; uma ida de rede diária ao catálogo, sem custo. Modelos free têm qualidade e cota menores: o Mordomo precisa de regras no código (ADR-050 §4 e §8) e, como passo seguinte, de redação determinística de segredos.
