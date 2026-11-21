@@ -4,7 +4,7 @@ O.R.I.O.N — Model Registry (v0.3.0 Sprint 1)
 Catálogo tipado de modelos suportados com metadados de preço,
 janela de contexto e capacidades.
 
-Referência de custos (USD/1M tokens — OpenRouter, Out. 2026):
+Referência de custos (USD/1M tokens — OpenRouter, conferidos em 20/11/2026, ADR-053):
   https://openrouter.ai/models
 """
 
@@ -30,7 +30,7 @@ _CATALOG: list[ModelSpec] = [
         cost_output_m=50.0,
         supports_thinking=True,
         default_tier=ComplexityTier.HEAVY,
-        openrouter_id="anthropic/claude-fable-5-1",
+        openrouter_id="anthropic/claude-fable-5.1",
         cache_read_cost_m=0.25,
     ),
     ModelSpec(
@@ -43,7 +43,7 @@ _CATALOG: list[ModelSpec] = [
         cost_output_m=20.0,
         supports_thinking=True,
         default_tier=ComplexityTier.HEAVY,
-        openrouter_id="anthropic/claude-opus-5-5",
+        openrouter_id="anthropic/claude-opus-5.5",
         cache_read_cost_m=0.2,
     ),
     ModelSpec(
@@ -56,7 +56,7 @@ _CATALOG: list[ModelSpec] = [
         cost_output_m=10.0,
         supports_thinking=True,
         default_tier=ComplexityTier.BALANCED,
-        openrouter_id="anthropic/claude-sonnet-5-5",
+        openrouter_id="anthropic/claude-sonnet-5.5",
         cache_read_cost_m=0.2,
     ),
     ModelSpec(
@@ -69,25 +69,64 @@ _CATALOG: list[ModelSpec] = [
         cost_output_m=0.5,
         supports_thinking=True,
         default_tier=ComplexityTier.FAST,
-        openrouter_id="anthropic/claude-haiku-5-5",
+        openrouter_id="anthropic/claude-haiku-5.5",
         cache_read_cost_m=None,
+    ),
+    # IDs e preços conferidos no catálogo público do OpenRouter em 20/11/2026 (ADR-053).
+    # O OpenRouter usa ponto na versão (``claude-haiku-5.5``); o ID nativo da Anthropic usa hífen.
+    # ── CLAUDE VIA OPENROUTER (mesmo modelo dos nativos, para quem só tem a chave do OpenRouter) ──
+    ModelSpec(
+        id="anthropic/claude-opus-5.5",
+        name="Claude Opus 5.5 (OpenRouter)",
+        provider=ProviderName.OPENROUTER,
+        context_window=1_000_000,
+        cost_input_m=4.0,
+        cost_output_m=20.0,
+        supports_thinking=True,
+        default_tier=ComplexityTier.HEAVY,
+        supports_prompt_cache=True,
+        cache_read_cost_m=0.2,
+    ),
+    ModelSpec(
+        id="anthropic/claude-sonnet-5.5",
+        name="Claude Sonnet 5.5 (OpenRouter)",
+        provider=ProviderName.OPENROUTER,
+        context_window=1_000_000,
+        cost_input_m=2.0,
+        cost_output_m=10.0,
+        supports_thinking=True,
+        default_tier=ComplexityTier.BALANCED,
+        supports_prompt_cache=True,
+        cache_read_cost_m=0.1,
+    ),
+    ModelSpec(
+        id="anthropic/claude-haiku-5.5",
+        name="Claude Haiku 5.5 (OpenRouter)",
+        provider=ProviderName.OPENROUTER,
+        context_window=1_000_000,
+        cost_input_m=0.1,
+        cost_output_m=0.5,
+        supports_thinking=True,
+        default_tier=ComplexityTier.FAST,
+        supports_prompt_cache=True,
+        cache_read_cost_m=0.01,
     ),
     # ── HEAVY FRONTIER ──────────────────────────────────────────────────────
     ModelSpec(
-        id="anthropic/claude-opus-4-5",
+        id="anthropic/claude-opus-4.5",
         name="Claude Opus 4.5",
         provider=ProviderName.OPENROUTER,
         context_window=200_000,
-        cost_input_m=15.0,
-        cost_output_m=75.0,
+        cost_input_m=5.0,
+        cost_output_m=25.0,
         supports_thinking=True,
         default_tier=ComplexityTier.HEAVY,
     ),
     ModelSpec(
-        id="anthropic/claude-sonnet-4-5",
+        id="anthropic/claude-sonnet-4.5",
         name="Claude Sonnet 4.5",
         provider=ProviderName.OPENROUTER,
-        context_window=200_000,
+        context_window=1_000_000,
         cost_input_m=3.0,
         cost_output_m=15.0,
         supports_thinking=True,
@@ -97,9 +136,9 @@ _CATALOG: list[ModelSpec] = [
         id="google/gemini-2.5-pro",
         name="Gemini 2.5 Pro",
         provider=ProviderName.OPENROUTER,
-        context_window=1_000_000,
-        cost_input_m=3.5,
-        cost_output_m=10.5,
+        context_window=1_048_576,
+        cost_input_m=1.25,
+        cost_output_m=10.0,
         supports_thinking=True,
         default_tier=ComplexityTier.HEAVY,
     ),
@@ -108,49 +147,49 @@ _CATALOG: list[ModelSpec] = [
         name="GPT-4o",
         provider=ProviderName.OPENROUTER,
         context_window=128_000,
-        cost_input_m=5.0,
-        cost_output_m=15.0,
+        cost_input_m=2.5,
+        cost_output_m=10.0,
         supports_thinking=False,
         default_tier=ComplexityTier.HEAVY,
     ),
     ModelSpec(
-        id="deepseek/deepseek-r1",
-        name="DeepSeek R1",
+        id="deepseek/deepseek-r1-0528",
+        name="DeepSeek R1 0528",
         provider=ProviderName.OPENROUTER,
-        context_window=128_000,
-        cost_input_m=0.55,
-        cost_output_m=2.19,
+        context_window=163_840,
+        cost_input_m=0.571,
+        cost_output_m=2.286,
         supports_thinking=True,
         default_tier=ComplexityTier.HEAVY,
     ),
     # ── BALANCED ────────────────────────────────────────────────────────────
     ModelSpec(
-        id="anthropic/claude-haiku-3-5",
-        name="Claude Haiku 3.5",
+        id="anthropic/claude-haiku-4.5",
+        name="Claude Haiku 4.5",
         provider=ProviderName.OPENROUTER,
         context_window=200_000,
-        cost_input_m=0.8,
-        cost_output_m=4.0,
+        cost_input_m=1.0,
+        cost_output_m=5.0,
         supports_thinking=False,
         default_tier=ComplexityTier.BALANCED,
     ),
     ModelSpec(
-        id="google/gemini-2.0-flash",
-        name="Gemini 2.0 Flash",
+        id="google/gemini-2.5-flash",
+        name="Gemini 2.5 Flash",
         provider=ProviderName.OPENROUTER,
-        context_window=1_000_000,
-        cost_input_m=0.1,
-        cost_output_m=0.4,
+        context_window=1_048_576,
+        cost_input_m=0.3,
+        cost_output_m=2.5,
         supports_thinking=False,
         default_tier=ComplexityTier.BALANCED,
     ),
     ModelSpec(
-        id="mistralai/mistral-small-3.1",
-        name="Mistral Small 3.1",
+        id="mistralai/mistral-small-3.1-24b-instruct",
+        name="Mistral Small 3.1 24B",
         provider=ProviderName.OPENROUTER,
         context_window=128_000,
-        cost_input_m=0.1,
-        cost_output_m=0.3,
+        cost_input_m=0.351,
+        cost_output_m=0.555,
         supports_thinking=False,
         default_tier=ComplexityTier.BALANCED,
     ),
@@ -158,34 +197,35 @@ _CATALOG: list[ModelSpec] = [
         id="qwen/qwen-2.5-72b-instruct",
         name="Qwen 2.5 72B Instruct",
         provider=ProviderName.OPENROUTER,
-        context_window=131_072,
-        cost_input_m=0.35,
+        context_window=32_768,
+        cost_input_m=0.36,
         cost_output_m=0.4,
         supports_thinking=False,
         default_tier=ComplexityTier.BALANCED,
     ),
     # ── FAST / LITE ─────────────────────────────────────────────────────────
     ModelSpec(
-        id="google/gemini-2.0-flash-lite",
-        name="Gemini 2.0 Flash Lite",
+        id="google/gemini-2.5-flash-lite",
+        name="Gemini 2.5 Flash Lite",
         provider=ProviderName.OPENROUTER,
-        context_window=1_000_000,
-        cost_input_m=0.075,
-        cost_output_m=0.3,
+        context_window=1_048_576,
+        cost_input_m=0.1,
+        cost_output_m=0.4,
         supports_thinking=False,
         default_tier=ComplexityTier.FAST,
     ),
     ModelSpec(
-        id="anthropic/claude-3-haiku",
-        name="Claude 3 Haiku",
+        id="deepseek/deepseek-v4.1-flash",
+        name="DeepSeek V4.1 Flash",
         provider=ProviderName.OPENROUTER,
-        context_window=200_000,
-        cost_input_m=0.25,
-        cost_output_m=1.25,
+        context_window=1_048_576,
+        cost_input_m=0.0507,
+        cost_output_m=0.2028,
         supports_thinking=False,
         default_tier=ComplexityTier.FAST,
     ),
-    # ── FREE (OpenRouter ``:free`` — cota diária, 429 frequente; opt-in via models.prefer_free) ──
+    # ── FREE (OpenRouter ``:free``: cota diária e 429 frequente; cadeias do ADR-053) ──
+    # Critério de durabilidade: família Google/NVIDIA, sem "preview", 3+ meses no catálogo, com tools.
     ModelSpec(
         id="google/gemma-4-26b-a4b-it:free",
         name="Gemma 4 26B A4B (free)",
@@ -195,6 +235,17 @@ _CATALOG: list[ModelSpec] = [
         cost_output_m=0.0,
         supports_thinking=False,
         default_tier=ComplexityTier.FAST,
+    ),
+    ModelSpec(
+        id="nvidia/nemotron-3.5-lightning:free",
+        name="Nemotron 3.5 Lightning (free)",
+        provider=ProviderName.OPENROUTER,
+        context_window=1_000_000,
+        cost_input_m=0.0,
+        cost_output_m=0.0,
+        supports_thinking=False,
+        default_tier=ComplexityTier.FAST,
+        supports_json=False,
     ),
     ModelSpec(
         id="google/gemma-4-31b-it:free",
@@ -207,10 +258,10 @@ _CATALOG: list[ModelSpec] = [
         default_tier=ComplexityTier.BALANCED,
     ),
     ModelSpec(
-        id="cohere/north-mini-code:free",
-        name="Cohere North Mini Code (free)",
+        id="nvidia/nemotron-3.5-super-vl:free",
+        name="Nemotron 3.5 Super VL (free)",
         provider=ProviderName.OPENROUTER,
-        context_window=256_000,
+        context_window=1_000_000,
         cost_input_m=0.0,
         cost_output_m=0.0,
         supports_thinking=False,
@@ -225,6 +276,7 @@ _CATALOG: list[ModelSpec] = [
         cost_output_m=0.0,
         supports_thinking=False,
         default_tier=ComplexityTier.HEAVY,
+        supports_json=False,
     ),
     # ── LOCAL (OLLAMA — ORION Imortal / Failover) ────────────────────────────
     ModelSpec(
@@ -295,6 +347,10 @@ class ModelRegistry:
                 f"Available: {list(self._catalog.keys())}"
             )
         return spec
+
+    def add(self, spec: ModelSpec) -> None:
+        """Registra uma spec vinda do catálogo vivo (ADR-053); nunca sobrescreve a estática."""
+        self._catalog.setdefault(spec.id, spec)
 
     def all_models(self) -> list[ModelSpec]:
         """Retorna todos os modelos do catálogo."""

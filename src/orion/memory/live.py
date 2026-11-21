@@ -220,6 +220,13 @@ class LiveMemory:
         if self.signals is not None:
             self.signals.close()
 
+    def learned_from_tool(self, fact: FactEntry) -> None:
+        """Fato gravado pela tool ``memorize`` (RR-07): mesma linha "aprendi" e mesmo desfazer."""
+        if fact.id is None:
+            return
+        with self._lock:
+            self._learned.append(Learned(int(fact.id), fact.key, fact.value, fact.status, "TOOL"))
+
     # ── Saída ──
 
     def take_learned(self) -> list[Learned]:

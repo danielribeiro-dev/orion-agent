@@ -114,11 +114,17 @@ def _ask_project_trust(session: AgentSession) -> None:
         session.trust_project()
 
 
-def create_session(status_bar: SessionStatusBar, daily: bool = False) -> AgentSession:
+def create_session(status_bar: SessionStatusBar, daily: bool = False, new: bool = False) -> AgentSession:
     """Constrói a sessão do agente; importado aqui para manter o boot do CLI leve."""
     from orion.tui.session import AgentSession
 
-    session = AgentSession(status_bar=status_bar, console=console, daily=True if daily else None)
+    session = AgentSession(
+        status_bar=status_bar,
+        console=console,
+        daily=True if daily else None,
+        workspace_thread=True,
+        new_thread=new,
+    )
     _ask_project_trust(session)
     if os.environ.get("ORION_MCP", "1") != "0":
         session.start_mcp()
@@ -236,6 +242,9 @@ def cli_root(
     daily: bool = typer.Option(
         False, "--daily", help="Anexa à daily do dia mesmo dentro de um repositório."
     ),
+    new: bool = typer.Option(
+        False, "--new", help="Thread nova neste repositório (não retoma a das últimas horas)."
+    ),
 ) -> None:
     """O.R.I.O.N — Operational Reasoning & Intelligence Orchestration Network.
 
@@ -252,9 +261,9 @@ def cli_root(
         from orion.tui.screen.mode import choose
 
         if choose(_orion_home()).mode == "fullscreen":
-            run_fullscreen(status_bar, continue_session, resume, daily=daily)
+            run_fullscreen(status_bar, continue_session, resume, daily=daily, new=new)
             return
-        session = create_session(status_bar, daily=daily)
+        session = create_session(status_bar, daily=daily, new=new)
         resume_message = _resume_session(session, continue_session, resume)
         if console.is_terminal:
             console.clear()
@@ -271,7 +280,12 @@ def cli_root(
 
 
 def run_fullscreen(
-    status_bar: SessionStatusBar, continue_session: bool = False, ref: str = "", *, daily: bool = False
+    status_bar: SessionStatusBar,
+    continue_session: bool = False,
+    ref: str = "",
+    *,
+    daily: bool = False,
+    new: bool = False,
 ) -> None:
     """Abre o ORION em tela cheia (ADR-043); ao sair deixa o resumo no scrollback normal."""
     import sys
@@ -282,7 +296,12 @@ def run_fullscreen(
 
     parts = build_parts(status_bar)
     session = AgentSession(
-        status_bar=status_bar, console=parts.console, sink=parts.renderer, daily=True if daily else None
+        status_bar=status_bar,
+        console=parts.console,
+        sink=parts.renderer,
+        daily=True if daily else None,
+        workspace_thread=True,
+        new_thread=new,
     )
     _ask_project_trust(session)
     if os.environ.get("ORION_MCP", "1") != "0":

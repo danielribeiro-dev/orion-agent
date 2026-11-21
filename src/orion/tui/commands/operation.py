@@ -131,6 +131,7 @@ class DoctorCommand(BaseSlashCommand):
         checks.append(("Memória (fatos)", session.facts is not None, str(session.home / "facts.db")))
         checks.extend(_freedom_checks(session.home))
         checks.extend(_governance_checks(session))
+        checks.extend(_model_checks(session))
         from orion.install import diagnose
 
         checks.extend(diagnose())
@@ -147,6 +148,72 @@ class DoctorCommand(BaseSlashCommand):
             )
         context.console.print(orion_panel(table, brand_title("Diagnóstico do Ambiente")))
         return CommandResult(success=all(ok for _, ok, _ in checks), data=checks)
+
+
+_LINK_LABEL = {
+    "ok": "ok",
+    "gone": "fora do catálogo",
+    "cooldown": "pausa",
+    "no_key": "sem chave",
+    "paid_in_free": "pago em modo free",
+    "unknown_id": "ID desconhecido",
+    "incapable": "sem capacidade",
+}
+
+
+def _model_checks(session: Any) -> list[tuple[str, bool, str]]:
+    """Modelos por função e catálogo vivo (ADR-053, Sprint 4.1A, CA-31)."""
+    from orion.gateway.models import ComplexityTier
+
+    policy = getattr(session, "model_policy", None)
+    if policy is None:
+        return []
+    billing = policy.billing
+    out: list[tuple[str, bool, str]] = [
+        (
+            "Modelos (billing)",
+            True,
+            "free: Mordomo, classificador e subagents só com :free ou local"
+            if billing == "free"
+            else "paid: cadeia paga com a free de reserva",
+        )
+    ]
+    catalog = policy.catalog
+    if catalog is not None:
+        age = catalog.age
+        if age is None:
+            detail = "sem cópia local; renova em segundo plano quando há chave do OpenRouter"
+        else:
+            hours = int(age.total_seconds() // 3600)
+            detail = f"{len(catalog)} modelos · atualizado há {hours} h"
+        if catalog.last_error:
+            detail += f" · última renovação falhou: {catalog.last_error}"
+        out.append(("Catálogo OpenRouter", catalog.trusted, detail))
+    try:
+        spent = session.ledger.spent_by_origin()
+    except Exception:
+        spent = {}
+    rows = (
+        ("Mordomo (memory)", "memory", None, "memory"),
+        ("Classificador", "classifier", None, "classifier"),
+        ("Subagents (balanced)", "subagent", ComplexityTier.BALANCED, "subagent"),
+    )
+    for label, role, tier, origin in rows:
+        links = policy.inspect(role, tier)
+        parts = []
+        for link in links:
+            state = _LINK_LABEL.get(link.state, link.state)
+            if link.until is not None:
+                state += f" até {link.until.astimezone().strftime('%H:%M')}"
+            parts.append(f"{link.model_id} ({state})")
+        detail = " › ".join(parts) or "cadeia vazia"
+        error = policy.last_error.get(role)
+        if error:
+            detail += f" · último erro: {error}"
+        cost = spent.get(origin, 0.0)
+        detail += f" · hoje US$ {cost:.3f}".replace(".", ",")
+        out.append((label, any(link.usable for link in links), detail))
+    return out
 
 
 def _governance_checks(session: Any) -> list[tuple[str, bool, str]]:
@@ -166,7 +233,7 @@ def _governance_checks(session: Any) -> list[tuple[str, bool, str]]:
         )
     else:
         out.append(("Modo", True, f"{session.mode.value} (faixas: livre, classificada, presença, nuclear)"))
-    stage2 = "modelo FAST (cego a saídas de tool)" if session.online else "sem modelo: dúvidas vão ao Senhor"
+    stage2 = "cadeia classifier (cega a saídas de tool)" if session.online else "sem modelo: dúvidas vão ao Senhor"
     cap = session.budget.origin_budget_usd.get("classifier")
     out.append(("Classificador", True, f"regras + ledger + {stage2}" + (f" · teto US$ {cap:.2f}/dia".replace(".", ",") if cap else "")))
     try:

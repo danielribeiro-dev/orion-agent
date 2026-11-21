@@ -137,7 +137,14 @@ class MemorizeTool:
             return RuntimeResult(
                 success=True,
                 output=f"Fact '{saved.key}' ({saved.status.value}) persisted successfully.",
-                metadata={"fact_id": saved.id, "key": saved.key, "status": saved.status.value},
+                metadata={
+                    "fact_id": saved.id,
+                    "key": saved.key,
+                    "value": saved.value,
+                    "category": saved.category,
+                    "scope": saved.scope.value if hasattr(saved.scope, "value") else str(saved.scope),
+                    "status": saved.status.value,
+                },
             )
         except FactPoisoningAttempt as exc:
             return RuntimeResult(
@@ -204,10 +211,15 @@ class RecallTool:
             limit = int(params.get("limit", 10))
             try:
                 result = await self._retriever.retrieve(query, limit=limit)
+                from orion.memory.auto_recall import is_superseded, undone_patterns
+
+                undone = undone_patterns(self._store)
                 snippets = []
                 for rec in result.records[:5]:
                     text = getattr(rec, "content", None) or getattr(rec, "text", "") or ""
-                    snippets.append("  - " + " ".join(str(text).split())[:200])
+                    when = getattr(rec, "timestamp", None) or getattr(rec, "created_at", None)
+                    mark = "[superado: o Senhor desfez isto] " if is_superseded(str(text), when, undone) else ""
+                    snippets.append("  - " + mark + " ".join(str(text).split())[:200])
                 if snippets:
                     hybrid_text = (
                         f"\n[Hybrid retrieval: {len(result.records)} records, "
@@ -292,7 +304,8 @@ class DeprecateFactTool:
         if not key:
             return RuntimeResult(success=False, error="'key' is required.")
 
-        found = self._store.deprecate(key)
+        # Desfazer por tool é pedido do Senhor: vira correção no core (RR-06).
+        found = self._store.deprecate(key, source="user")
         if found:
             return RuntimeResult(
                 success=True,

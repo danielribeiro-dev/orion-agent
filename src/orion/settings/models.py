@@ -96,21 +96,44 @@ class ModelProfile(BaseModel):
     tier: str = "balanced"
 
 
+class ModelRoles(BaseModel):
+    """Cadeias por função (ADR-053); vazio usa o padrão do ``billing``."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    memory: list[str] = Field(default_factory=list)
+    classifier: list[str] = Field(default_factory=list)
+    subagent: dict[str, list[str]] = Field(default_factory=dict)
+
+    def is_set(self) -> bool:
+        return bool(self.memory or self.classifier or self.subagent)
+
+
 class ModelsSettings(BaseModel):
     """``tiers``: lista ordenada de candidatos por tier (``fast|balanced|heavy``).
 
-    ``prefer_free``: modelos ``:free`` do catálogo passam à frente dos pagos em cada tier
-    (roteamento automático e subagents). Tools mutantes continuam exigindo tier >= balanced.
+    ``billing`` (ADR-053): ``free`` faz o Mordomo, o classificador e os subagents usarem só modelos
+    ``:free`` ou locais; ``paid`` usa a cadeia paga com a free de reserva. Sem ``billing``,
+    ``prefer_free: true`` vale como ``free`` (alias da v0.5.0).
+    ``roles``: cadeias por função que sobrescrevem o padrão do ``billing``.
     """
 
     model_config = ConfigDict(extra="ignore")
 
     tiers: dict[str, list[str]] = Field(default_factory=dict)
     prefer_free: bool = False
+    billing: Literal["free", "paid"] | None = None
+    roles: ModelRoles = Field(default_factory=ModelRoles)
     profiles: dict[str, ModelProfile] = Field(default_factory=dict)
 
+    @property
+    def effective_billing(self) -> Literal["free", "paid"]:
+        if self.billing is not None:
+            return self.billing
+        return "free" if self.prefer_free else "paid"
+
     def is_set(self) -> bool:
-        return bool(self.tiers or self.profiles or self.prefer_free)
+        return bool(self.tiers or self.profiles or self.prefer_free or self.billing or self.roles.is_set())
 
 
 class NotifySettings(BaseModel):
@@ -195,6 +218,8 @@ class MemorySettings(BaseModel):
     """Modelo do Mordomo (classe Haiku/Flash); vazio usa o tier BALANCED barato do router."""
     steward_budget_usd: float = Field(default=0.10, ge=0.0, le=5.0)
     """Teto diário do Mordomo (``origin=memory`` no ``BudgetGuard``)."""
+    thread_resume_hours: float = Field(default=6.0, ge=0.0, le=168.0)
+    """TUI num repo retoma a thread do workspace com atividade nessa janela (0 desliga, RR-08)."""
 
 
 class Settings(BaseModel):

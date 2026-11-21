@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from orion.gateway.models import LLMMessage, MessageRole
+from orion.sessions import index as index_module
 from orion.sessions.clock import day_of_daily
 from orion.sessions.daily import DailyBook, daily_title
 from orion.sessions.index import SessionIndex, SessionKind, SessionRecord, provisional_title
@@ -30,6 +32,34 @@ from orion.timeline.checkpoint_synthesis import synthesize_checkpoint
 
 #: Pedidos anteriores citados no resumo da semente de uma thread.
 _SEED_PREVIEWS = 8
+#: Semente "Contexto da daily" de uma thread nova (RR-08): até 300 tokens, sem LLM.
+DAILY_SEED_TOKENS = 300
+_CONTEXT_MARK = "(contexto, não é um pedido)"
+
+
+def _first_line(text: str, limit: int = 140) -> str:
+    for line in text.splitlines():
+        line = " ".join(line.split())
+        if line:
+            return line[:limit]
+    return ""
+
+
+def daily_turn_digest(history: list[LLMMessage]) -> list[tuple[str, str]]:
+    """(pedido, primeira linha da resposta) de cada turno do Senhor, do mais recente ao mais antigo."""
+    starts = turn_starts(history)
+    pairs: list[tuple[str, str]] = []
+    for n, start in enumerate(starts):
+        asked = " ".join(history[start].text.split())
+        if not asked or _CONTEXT_MARK in asked:
+            continue
+        end = starts[n + 1] if n + 1 < len(starts) else len(history)
+        answer = ""
+        for message in history[start + 1 : end]:
+            if message.role == MessageRole.ASSISTANT and message.text.strip():
+                answer = message.text
+        pairs.append((asked[:160], _first_line(answer)))
+    return list(reversed(pairs))
 
 
 @dataclass
@@ -105,6 +135,72 @@ class SessionNavigator:
             notice=notice,
             seed=seed,
             follow_today=True,
+        )
+
+    def workspace_switch(self, *, resume_hours: float, new: bool = False) -> SessionSwitch | None:
+        """TUI aberta num repo (RR-08): retoma a thread recente do workspace ou nasce com contexto.
+
+        * Retoma a thread mais recente deste workspace se ela é da daily de hoje, está aberta e teve
+          atividade nas últimas *resume_hours* horas (``0`` ou *new* desligam a retomada).
+        * Senão, thread nova com a semente "Contexto da daily": abertura e últimos turnos da daily
+          (pedido + 1 linha de resposta), até 300 tokens, sem LLM. Sem nada na daily: ``None``.
+        """
+        if self.in_home:
+            return None
+        today = self.index.get(self.dailies.today_id())
+        if today is None:
+            return None  # sem daily hoje: nada a retomar nem a resumir (e nada é criado aqui)
+        name = self.workspace.name or str(self.workspace)
+        if not new and resume_hours > 0:
+            threads = self.index.search(SessionQuery(kind="thread", workspace=self.workspace_label), limit=5)
+            limit = datetime.fromisoformat(index_module._now()) - timedelta(hours=resume_hours)
+            for record in threads:
+                if record.daily_id != today.id or record.closed_at:
+                    continue
+                try:
+                    updated = datetime.fromisoformat(record.updated_at)
+                except ValueError:
+                    continue
+                if (updated if updated.tzinfo else updated.replace(tzinfo=UTC)) < limit:
+                    continue
+                history, turns = self._history(record.id)
+                return SessionSwitch(
+                    session_id=record.id,
+                    kind="thread",
+                    daily_id=today.id,
+                    parent_id=record.parent_id,
+                    history=history,
+                    notice=f"thread de {name} retomada · {turns} pedido(s) · /resume daily volta",
+                )
+        daily_history, _ = self._history(today.id)
+        digest = daily_turn_digest(daily_history)
+        opening = " ".join((today.opening or "").split())
+        if not digest and not opening:
+            return None
+        title = daily_title(today.id)
+        lines = [f"Contexto da {title} (contexto, não é um pedido). Esta é uma thread em {self.workspace}."]
+        budget = DAILY_SEED_TOKENS * 4 - len(lines[0])
+        if digest:
+            lines.append("Últimos pedidos na daily (do mais recente):")
+            for asked, answer in digest:
+                line = f"- {asked}" + (f" → {answer}" if answer else "")
+                if len(line) > budget:
+                    break
+                lines.append(line)
+                budget -= len(line)
+        if opening and len(opening) + 20 <= budget:
+            lines.append(f"Abertura da daily: {opening[: budget - 20]}")
+        seed = _pair("\n".join(lines))
+        day = day_of_daily(today.id)
+        label = f"daily {day:%d/%m}" if day is not None else "daily"
+        return SessionSwitch(
+            session_id=str(uuid.uuid4()),
+            kind="thread",
+            daily_id=today.id,
+            parent_id=None,
+            history=list(seed),
+            notice=f"thread de {name} · {label} · /resume daily volta",
+            seed=seed,
         )
 
     # ── Registro por turno ──

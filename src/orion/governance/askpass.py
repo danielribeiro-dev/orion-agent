@@ -31,6 +31,7 @@ import socket
 import struct
 import sys
 import tempfile
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -286,6 +287,14 @@ class AskpassReport:
     requests: int = 0
     sources: list[str] = field(default_factory=list)  # keyring | prompt | cancelled | refused
     keyring_rejected: bool = False
+    #: Segundos com o pedido de senha aberto (o timeout do comando não conta isso, RR-11).
+    waited_s: float = 0.0
+    prompt_started: float | None = None
+
+    def paused(self) -> float:
+        """Tempo de espera pelo Senhor até agora, incluindo um pedido ainda aberto."""
+        open_for = time.monotonic() - self.prompt_started if self.prompt_started is not None else 0.0
+        return self.waited_s + open_for
 
     def summary(self) -> str:
         return ",".join(self.sources) if self.sources else "none"
@@ -397,9 +406,14 @@ class AskpassBroker:
                     if secret:
                         report.sources.append("keyring")
                 if not secret and self._prompter is not None:
-                    secret = await self._prompter(
-                        SecretRequest("sudo", command, str(request.get("prompt", ""))[:200], report.requests)
-                    )
+                    report.prompt_started = time.monotonic()
+                    try:
+                        secret = await self._prompter(
+                            SecretRequest("sudo", command, str(request.get("prompt", ""))[:200], report.requests)
+                        )
+                    finally:
+                        report.waited_s += time.monotonic() - report.prompt_started
+                        report.prompt_started = None
                     report.sources.append("prompt" if secret else "cancelled")
                 elif not secret:
                     report.sources.append("refused")

@@ -22,7 +22,9 @@ from orion.agents.models import ResolvedModel
 from orion.agents.ports import LLMPort, NoSuitableModel
 from orion.core.engine import LAYER_BREAK, ModelTurn, split_layers
 from orion.gateway.budget import BudgetGuard
+from orion.gateway.errors import ProviderAPIError, RateLimitError
 from orion.gateway.ledger import CostLedger
+from orion.gateway.model_policy import ChainExhausted, ModelPolicy, is_invalid_model_error
 from orion.gateway.models import (
     CacheControl,
     ComplexityTier,
@@ -191,7 +193,9 @@ class AgentGateway:
         available: Callable[[ModelSpec], bool],
         profiles: Callable[[], dict[str, str]],
         session_id: Callable[[], str],
+        policy: ModelPolicy | None = None,
     ) -> None:
+        self._policy = policy
         self._registry = registry
         self._router = router
         self._provider_factory = provider_factory
@@ -231,8 +235,33 @@ class AgentGateway:
         except NoModelForTier as exc:
             raise NoSuitableModel(str(exc)) from exc
 
+    def _spec(self, model_id: str) -> ModelSpec | None:
+        if self._policy is not None:
+            return self._policy.resolve(model_id)
+        return self._registry.get(model_id)
+
+    def _fallback(self, tier: ComplexityTier, current: ModelSpec, skip: set[str]) -> ModelSpec | None:
+        """R-17: próximo candidato utilizável do mesmo tier (ADR-031/053).
+
+        Nunca rebaixa (candidato de tier FAST só serve a uma cadeia FAST), nunca vai para local nem
+        troca de provider no meio do histórico, e em modo free nunca vai para pago (o ``judge`` barra).
+        """
+        if self._policy is None:
+            return None
+        for model_id in self._router.tier_candidates(tier):
+            if model_id in skip:
+                continue
+            spec = self._policy.resolve(model_id)
+            if spec is None or spec.is_local or spec.provider != current.provider:
+                continue
+            if tier != ComplexityTier.FAST and spec.default_tier == ComplexityTier.FAST:
+                continue
+            if self._policy.judge("subagent", model_id, spec).usable:
+                return spec
+        return None
+
     def _explicit(self, model_id: str, mutating: bool, what: str) -> ResolvedModel:
-        spec = self._registry.get(model_id)
+        spec = self._spec(model_id)
         if spec is None or not self._available(spec):
             raise NoSuitableModel(f"{what} ('{model_id}') is not available")
         if mutating and (spec.is_local or spec.default_tier == ComplexityTier.FAST):
@@ -251,9 +280,39 @@ class AgentGateway:
         on_usage: Callable[[ResolvedModel, TokenUsage, float], None],
     ) -> LLMPort:
         tier = _TIERS[model.tier]
+        state: dict[str, ModelSpec] = {}
+        tried: list[str] = []
 
         async def llm(*, system: str, messages: list[LLMMessage], tools: list[ToolSpec]) -> ModelTurn:
-            spec = self._registry.require(model.model_id)
+            spec = state.get("spec") or self._spec(model.model_id)
+            if spec is None:
+                raise NoSuitableModel(f"model '{model.model_id}' is not in the registry nor the catalog")
+            while True:
+                try:
+                    turn = await call(spec, system, messages, tools)
+                except (RateLimitError, ProviderAPIError) as exc:
+                    retryable = isinstance(exc, RateLimitError) or is_invalid_model_error(exc) or (
+                        exc.status_code is not None and exc.status_code >= 500
+                    )
+                    if self._policy is None or not retryable:
+                        raise
+                    reason = self._policy.report_failure(origin, spec.id, exc)
+                    tried.append(f"{spec.id} ({reason})")
+                    nxt = self._fallback(tier, spec, {spec.id, *(t.split(" ")[0] for t in tried)})
+                    if nxt is None:
+                        raise ChainExhausted(
+                            f"no model left for tier '{tier.value}' (tried: {', '.join(tried)})"
+                        ) from exc
+                    spec = nxt
+                    state["spec"] = nxt
+                    continue
+                if self._policy is not None:
+                    self._policy.report_success(origin)
+                return turn
+
+        async def call(
+            spec: ModelSpec, system: str, messages: list[LLMMessage], tools: list[ToolSpec]
+        ) -> ModelTurn:
             if self._budget is not None:
                 # Teto diário global: levanta BudgetExceededError (o runner a converte em parcial).
                 self._budget.check(is_local_model=spec.is_local, origin=origin)
@@ -267,6 +326,8 @@ class AgentGateway:
                 extra_params=self._extra_params(spec),
                 thinking=self._thinking(spec),
             )
+            if self._policy is not None:
+                request = request.model_copy(update={"single_attempt": True})
             started = time.monotonic()
             provider = self._provider_factory(spec)
             streamed = await consume_stream(provider, request)
@@ -277,7 +338,7 @@ class AgentGateway:
                 streamed.reasoning_chars,
             )
             served = getattr(provider, "served", None)
-            priced = self._registry.require(served.pricing_model) if served is not None else spec
+            priced = (self._spec(served.pricing_model) or spec) if served is not None else spec
             record = self._ledger.record_turn_cost(
                 provider=served.provider if served is not None else spec.provider,
                 model=priced.id,

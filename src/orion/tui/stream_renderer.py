@@ -563,6 +563,14 @@ class StreamRenderer:
         if tool == "todo_write" and success:
             for row in output.splitlines():
                 self._guide(row, style="text_primary" if row.lstrip().startswith("●") else "text_dim")
+        elif tool == "memorize" and success and metadata.get("key"):
+            # O cartão mostra o que foi gravado (RR-07): chave, valor, categoria, escopo, status.
+            self._guide(f"{metadata['key']} = {metadata.get('value', '')}", style="text_primary")
+            details = " · ".join(
+                str(metadata[k]).lower() for k in ("category", "scope", "status") if metadata.get(k)
+            )
+            if details:
+                self._guide(details)
         elif tool == "run_command" or not success:
             self._print_output(output, label, success)
 
@@ -662,6 +670,15 @@ class StreamRenderer:
         line.append(f"  ·  {self.learned_hint}", style="faint")
         self._print(line)
         self._record("learned", text=text)
+
+    def forgot(self, text: str) -> None:
+        """``● esqueci: <chave>`` (fato desfeito a pedido do Senhor, RR-07)."""
+        line = Text(no_wrap=True, overflow="ellipsis")
+        line.append("● ", style="accent_cyan")
+        line.append("esqueci: ", style="text_dim")
+        line.append(text, style="text_primary")
+        self._print(line)
+        self._record("forgot", text=text)
 
     def warn(self, message: str) -> None:
         """Aviso não fatal (ex.: failover de provedor); não encerra o Live."""

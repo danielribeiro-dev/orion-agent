@@ -141,3 +141,15 @@ def _no_live_recall(monkeypatch: pytest.MonkeyPatch) -> None:
     # Mordomo da Memória (ADR-050) sem modelo: não consome o provider roteirizado nem a rede.
     # Testes do Mordomo injetam um modelo falso (``steward_model=``).
     monkeypatch.setenv("ORION_STEWARD_MODEL", "0")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Catálogo do OpenRouter (ADR-053): nunca baixado em teste; os testes injetam ``fetcher``."""
+    monkeypatch.setenv("ORION_CATALOG", "0")
+    from orion.gateway import catalog
+
+    def _blocked() -> list[dict[str, object]]:
+        raise RuntimeError("rede bloqueada em teste (catálogo do OpenRouter)")
+
+    monkeypatch.setattr(catalog, "_http_fetch", _blocked)

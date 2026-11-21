@@ -135,7 +135,7 @@ _ATTACHMENT_MARKERS = (
 )
 #: Evento ``meta`` com uma linha de interface gravada durante o turno (aviso, PEP, rodapé).
 DISPLAY_KEY = "display"
-DISPLAY_METHODS = frozenset({"warn", "error", "agent_line", "decision", "turn_summary", "learned"})
+DISPLAY_METHODS = frozenset({"warn", "error", "agent_line", "decision", "turn_summary", "learned", "forgot"})
 
 
 @dataclass

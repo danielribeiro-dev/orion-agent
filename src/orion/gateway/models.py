@@ -289,6 +289,10 @@ class LLMRequest(BaseModel):
     )
     tools: list[ToolSpec] = Field(default_factory=list, description="Tools expostas ao modelo")
     tool_choice: ToolChoice | None = None
+    single_attempt: bool = Field(
+        default=False,
+        description="Segundo plano (ADR-053): uma tentativa, sem backoff; a cadeia de modelos decide o próximo",
+    )
     thinking: ThinkingConfig | None = None
     cache_control: CacheControl | None = Field(
         default=None, description="Cache automático do prefixo (nível de requisição)"
@@ -410,6 +414,10 @@ class ModelSpec(BaseModel):
     supports_tool_use: bool = Field(
         default=True,
         description="Aceita tool use estruturado; sem isso o modelo não serve a subagents",
+    )
+    supports_json: bool = Field(
+        default=True,
+        description="Aceita saída JSON estruturada (``response_format``); o Mordomo prefere esses (ADR-053)",
     )
     cache_read_cost_m: float | None = Field(
         default=None,

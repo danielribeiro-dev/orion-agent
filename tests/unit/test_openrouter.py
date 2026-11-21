@@ -60,7 +60,7 @@ def provider() -> OpenRouterProvider:
 @pytest.fixture()
 def basic_request() -> LLMRequest:
     return LLMRequest(
-        model="anthropic/claude-haiku-3-5",
+        model="anthropic/claude-haiku-4.5",
         messages=[
             LLMMessage(role=MessageRole.USER, content="Hello, ORION!"),
         ],
@@ -72,7 +72,7 @@ def basic_request() -> LLMRequest:
 @pytest.fixture()
 def stream_request() -> LLMRequest:
     return LLMRequest(
-        model="anthropic/claude-haiku-3-5",
+        model="anthropic/claude-haiku-4.5",
         messages=[
             LLMMessage(role=MessageRole.USER, content="Stream test"),
         ],
@@ -240,15 +240,15 @@ class TestModelRegistry:
         assert len(registry) > 0
 
     def test_get_existing_model(self, registry: ModelRegistry) -> None:
-        spec = registry.get("anthropic/claude-haiku-3-5")
+        spec = registry.get("anthropic/claude-haiku-4.5")
         assert spec is not None
-        assert spec.name == "Claude Haiku 3.5"
+        assert spec.name == "Claude Haiku 4.5"
 
     def test_get_nonexistent_returns_none(self, registry: ModelRegistry) -> None:
         assert registry.get("nonexistent/model") is None
 
     def test_require_existing(self, registry: ModelRegistry) -> None:
-        spec = registry.require("google/gemini-2.0-flash")
+        spec = registry.require("google/gemini-2.5-flash")
         assert spec.provider == ProviderName.OPENROUTER
 
     def test_require_nonexistent_raises_keyerror(self, registry: ModelRegistry) -> None:
@@ -256,7 +256,7 @@ class TestModelRegistry:
             registry.require("nonexistent/model")
 
     def test_contains_operator(self, registry: ModelRegistry) -> None:
-        assert "anthropic/claude-haiku-3-5" in registry
+        assert "anthropic/claude-haiku-4.5" in registry
         assert "phantom/model" not in registry
 
     def test_by_tier_fast(self, registry: ModelRegistry) -> None:
@@ -306,7 +306,7 @@ class TestModelRegistry:
 
     def test_ids(self, registry: ModelRegistry) -> None:
         ids = registry.ids()
-        assert "anthropic/claude-haiku-3-5" in ids
+        assert "anthropic/claude-haiku-4.5" in ids
 
     def test_all_models(self, registry: ModelRegistry) -> None:
         models = registry.all_models()
@@ -532,7 +532,7 @@ class TestRaiseForStatus:
 
 def _make_complete_response_json(
     content: str = "Hello from ORION!",
-    model: str = "anthropic/claude-haiku-3-5",
+    model: str = "anthropic/claude-haiku-4.5",
     prompt_tokens: int = 20,
     completion_tokens: int = 10,
 ) -> dict:
@@ -721,7 +721,7 @@ class TestOpenRouterComplete:
     ) -> None:
         """Tier de complexidade da request é propagado para a response."""
         req = LLMRequest(
-            model="anthropic/claude-haiku-3-5",
+            model="anthropic/claude-haiku-4.5",
             messages=[LLMMessage(role=MessageRole.USER, content="hi")],
             complexity_tier=ComplexityTier.HEAVY,
             stream=False,

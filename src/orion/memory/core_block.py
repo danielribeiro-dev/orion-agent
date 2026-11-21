@@ -20,7 +20,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from orion.memory.facts_store import FactsStore
 from orion.memory.models import FactCategory, FactEntry, FactScope, FactStatus
@@ -30,11 +30,25 @@ logger = logging.getLogger(__name__)
 CORE_TOKEN_BUDGET = 1200
 CHARS_PER_TOKEN = 4
 _VALUE_CHARS = 240
+#: Correções do Senhor (fatos desfeitos) ficam no core por 30 dias, até 100 tokens (RR-06).
+CORRECTIONS_DAYS = 30
+CORRECTIONS_TOKEN_BUDGET = 100
 
 IDENTITY_KEYS = {
     "user.name": "name",
     "user.call_sign": "address as",
     "user.language": "language",
+}
+#: Chaves que o modelo inventa para o tratamento (rodada real: ``address_user_as``) valem como
+#: ``user.call_sign`` (RR-06); sem isso, o fato ia para a lista comum e o core seguia dizendo "Senhor".
+IDENTITY_ALIASES = {
+    "address_user_as": "user.call_sign",
+    "user.address_as": "user.call_sign",
+    "call_sign": "user.call_sign",
+    "user_call_sign": "user.call_sign",
+    "preferred_name": "user.name",
+    "user_name": "user.name",
+    "preferred_language": "user.language",
 }
 DEFAULT_NAME = "Daniel"
 DEFAULT_CALL_SIGN = "Senhor"
@@ -78,6 +92,12 @@ def _directive_line(fact: FactEntry) -> str:
     if trigger.startswith("~"):
         return f"- when the request is about \"{trigger[1:].strip()}\": {text}"
     return f"- when the request mentions \"{trigger}\": {text}"
+
+
+def _correction_line(fact: FactEntry) -> str:
+    value = " ".join(fact.value.split())[:120]
+    when = fact.updated_at.astimezone().strftime("%d/%m") if fact.updated_at else ""
+    return f"- not: {fact.key} = {value}" + (f" (undone on {when})" if when else "")
 
 
 def _rank(facts: Iterable[FactEntry]) -> list[FactEntry]:
@@ -148,8 +168,13 @@ class CoreBlock:
             in_project = fact.scope == FactScope.PROJECT and fact.scope_ref == self._project
             if fact.scope == FactScope.PROJECT and not in_project:
                 continue
-            if fact.key in IDENTITY_KEYS and fact.scope == FactScope.GLOBAL:
-                identity[fact.key] = fact
+            key = IDENTITY_ALIASES.get(fact.key, fact.key)
+            if key in IDENTITY_KEYS and fact.scope == FactScope.GLOBAL:
+                current = identity.get(key)
+                if current is None or (fact.updated_at or datetime.min.replace(tzinfo=UTC)) > (
+                    current.updated_at or datetime.min.replace(tzinfo=UTC)
+                ):
+                    identity[key] = fact
             elif fact.category == FactCategory.DIRECTIVE.value:
                 directives.append(fact)
             elif in_project:
@@ -157,6 +182,27 @@ class CoreBlock:
             else:
                 global_facts.append(fact)
         return identity, directives, _rank(global_facts), _rank(project_facts)
+
+    def _corrections(self, current: Iterable[FactEntry]) -> list[FactEntry]:
+        """Desfeitos recentes que nenhum fato vigente reafirma (mesma chave e valor)."""
+        if self._facts is None:
+            return []
+        since = (datetime.now(UTC) - timedelta(days=CORRECTIONS_DAYS)).isoformat()
+        try:
+            undone = self._facts.corrections(since)
+        except Exception as exc:  # memória indisponível nunca derruba a sessão
+            logger.warning("CoreBlock: correções indisponíveis (%s).", exc)
+            return []
+        alive = {(f.key, " ".join(f.value.split()).lower()) for f in current}
+        out: list[FactEntry] = []
+        seen: set[tuple[str, str]] = set()
+        for fact in undone:
+            sig = (fact.key, " ".join(fact.value.split()).lower())
+            if sig in alive or sig in seen:
+                continue
+            seen.add(sig)
+            out.append(fact)
+        return out
 
     def build(self) -> CoreSnapshot:
         identity, directives, global_facts, project_facts = self._load()
@@ -173,6 +219,16 @@ class CoreBlock:
         ids = {int(f.id) for f in identity.values() if f.id is not None}
         chosen: dict[str, list[FactEntry]] = {"directive": [], "global": [], "project": []}
         dropped = 0
+        # Correções do Senhor vêm antes de tudo (até 100 tokens): sem elas o valor desfeito volta.
+        corrections: list[FactEntry] = []
+        spent = 0
+        for fact in self._corrections([*identity.values(), *directives, *global_facts, *project_facts]):
+            cost = estimate_tokens(_correction_line(fact)) + 1
+            if spent + cost > CORRECTIONS_TOKEN_BUDGET or used + cost > self._budget:
+                break
+            spent += cost
+            used += cost
+            corrections.append(fact)
         # Prioridade do corte: diretivas > projeto > global.
         for bucket, facts, render in (
             ("directive", directives, _directive_line),
@@ -189,6 +245,11 @@ class CoreBlock:
                 if fact.id is not None:
                     ids.add(int(fact.id))
         lines = list(head)
+        if corrections:
+            lines += [
+                "Corrected by the user (he undid these; never use them again):",
+                *(_correction_line(f) for f in corrections),
+            ]
         if chosen["directive"]:
             lines += ["Standing directives (CONFIRMED):", *(_directive_line(f) for f in chosen["directive"])]
         if chosen["global"]:

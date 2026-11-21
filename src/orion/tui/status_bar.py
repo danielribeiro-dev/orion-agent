@@ -100,6 +100,8 @@ class SessionStatusBar(BaseModel):
     context_pct: int | None = None
     #: modal de autorização aberto (estado "Aguardando" na status line)
     awaiting: bool = False
+    #: funções de segundo plano sem modelo utilizável (ADR-053): ``memória``, ``classificador``
+    roles_down: list[str] = Field(default_factory=list)
 
     @property
     def session_cost_brl(self) -> float:
@@ -301,6 +303,9 @@ class SessionStatusBar(BaseModel):
 
         sep = ("sep", " · ")
         bg = self._background_segment()
+        # Função sem modelo nunca some por largura (ADR-053): é um sinal de que algo não roda.
+        for role_name in self.roles_down:
+            bg = [*bg, ("pep", f"{role_name} ✖"), ("sep", " · ")]
         cost = f"US$ {self.session_cost_usd:.3f}".replace(".", ",")
         short_model = self.model_name.replace("-thinking", "")
         if self.fast_mode:

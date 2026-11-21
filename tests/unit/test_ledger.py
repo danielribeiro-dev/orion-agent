@@ -77,41 +77,41 @@ def usage_with_cache() -> TokenUsage:
 class TestCostCalculator:
     def test_compute_no_cache(self, calculator: CostCalculator) -> None:
         """Custo sem cache: soma de input + output ao preço cheio."""
-        # google/gemini-2.0-flash: input=$0.1/M, output=$0.4/M
+        # google/gemini-2.5-flash-lite: input=$0.1/M, output=$0.4/M
         usage = TokenUsage(
             prompt_tokens=1_000_000,
             completion_tokens=1_000_000,
             cached_tokens=0,
             total_tokens=2_000_000,
         )
-        cost_usd, cost_brl = calculator.compute("google/gemini-2.0-flash", usage)
+        cost_usd, cost_brl = calculator.compute("google/gemini-2.5-flash-lite", usage)
         # 1M * $0.1 + 1M * $0.4 = $0.5
         assert abs(cost_usd - 0.5) < 1e-6
         assert abs(cost_brl - 0.5 * 5.7) < 1e-4
 
     def test_compute_with_full_cache(self, calculator: CostCalculator) -> None:
         """Custo com todos os tokens cacheados no prompt."""
-        # anthropic/claude-haiku-3-5: input=$0.8/M, output=$4.0/M
+        # anthropic/claude-haiku-4.5: input=$1.0/M, output=$5.0/M
         usage = TokenUsage(
             prompt_tokens=1_000_000,
             completion_tokens=0,
             cached_tokens=1_000_000,  # 100% cacheados
             total_tokens=1_000_000,
         )
-        cost_usd, _ = calculator.compute("anthropic/claude-haiku-3-5", usage)
-        # 0 tokens não-cacheados × $0.8 + 1M cacheados × $0.8 × 0.1 = $0.08
-        assert abs(cost_usd - 0.08) < 1e-6
+        cost_usd, _ = calculator.compute("anthropic/claude-haiku-4.5", usage)
+        # 0 tokens não-cacheados × $1.0 + 1M cacheados × $1.0 × 0.1 = $0.10
+        assert abs(cost_usd - 0.10) < 1e-6
 
     def test_compute_partial_cache(self, calculator: CostCalculator) -> None:
         """Custo com cache parcial no prompt."""
-        # google/gemini-2.0-flash: input=$0.1/M, output=$0.4/M
+        # google/gemini-2.5-flash-lite: input=$0.1/M, output=$0.4/M
         usage = TokenUsage(
             prompt_tokens=1_000_000,
             completion_tokens=500_000,
             cached_tokens=600_000,
             total_tokens=1_500_000,
         )
-        cost_usd, _ = calculator.compute("google/gemini-2.0-flash", usage)
+        cost_usd, _ = calculator.compute("google/gemini-2.5-flash-lite", usage)
         # billable_input = 400_000 não-cacheados
         # custo_input = 400_000 × $0.1/M + 600_000 × $0.1/M × 0.1
         # = 0.04 + 0.006 = $0.046
@@ -157,7 +157,7 @@ class TestCostCalculator:
             cached_tokens=9999,  # absurdo — não deve ser negativo
             total_tokens=150,
         )
-        cost_usd, _ = calculator.compute("google/gemini-2.0-flash", usage)
+        cost_usd, _ = calculator.compute("google/gemini-2.5-flash", usage)
         assert cost_usd >= 0.0
 
 
@@ -209,12 +209,12 @@ class TestRecordTurnCost:
         """Deve retornar um CostRecord válido."""
         record = tmp_ledger.record_turn_cost(
             provider=ProviderName.OPENROUTER,
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage_standard,
         )
         assert isinstance(record, CostRecord)
         assert record.provider == "openrouter"
-        assert record.model == "google/gemini-2.0-flash"
+        assert record.model == "google/gemini-2.5-flash"
         assert record.cost_usd >= 0.0
         assert record.cost_brl >= 0.0
 
@@ -224,7 +224,7 @@ class TestRecordTurnCost:
         """ID do registro deve ser um UUID válido."""
         record = tmp_ledger.record_turn_cost(
             provider="openrouter",
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage_standard,
         )
         # Verificar que é UUID válido
@@ -238,7 +238,7 @@ class TestRecordTurnCost:
         before = datetime.now(UTC)
         record = tmp_ledger.record_turn_cost(
             provider=ProviderName.OPENROUTER,
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage_standard,
         )
         after = datetime.now(UTC)
@@ -250,7 +250,7 @@ class TestRecordTurnCost:
         """routing_mode e complexity_level são gravados corretamente."""
         record = tmp_ledger.record_turn_cost(
             provider="openrouter",
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage_standard,
             routing_mode="fixed",
             complexity=ComplexityTier.HEAVY,
@@ -264,7 +264,7 @@ class TestRecordTurnCost:
         """task_id opcional deve ser gravado."""
         record = tmp_ledger.record_turn_cost(
             provider="openrouter",
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage_standard,
             task_id="task-abc-123",
         )
@@ -276,7 +276,7 @@ class TestRecordTurnCost:
         """latency_ms é gravada corretamente."""
         record = tmp_ledger.record_turn_cost(
             provider="openrouter",
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage_standard,
             latency_ms=342.5,
         )
@@ -288,7 +288,7 @@ class TestRecordTurnCost:
         """Tokens cacheados devem ter custo menor que tokens normais."""
         record_no_cache = tmp_ledger.record_turn_cost(
             provider="openrouter",
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=TokenUsage(
                 prompt_tokens=1000,
                 completion_tokens=500,
@@ -298,7 +298,7 @@ class TestRecordTurnCost:
         )
         record_with_cache = tmp_ledger.record_turn_cost(
             provider="openrouter",
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage_with_cache,
         )
         # Com cache, custo deve ser menor
@@ -326,7 +326,7 @@ class TestRecordTurnCost:
         """provider pode ser string além de ProviderName enum."""
         record = tmp_ledger.record_turn_cost(
             provider="openrouter",
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage_standard,
         )
         assert record.provider == "openrouter"
@@ -337,7 +337,7 @@ class TestRecordTurnCost:
         """complexity pode ser string além de ComplexityTier enum."""
         record = tmp_ledger.record_turn_cost(
             provider="openrouter",
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage_standard,
             complexity="fast",
         )
@@ -350,7 +350,7 @@ class TestRecordTurnCost:
         for _ in range(5):
             tmp_ledger.record_turn_cost(
                 provider="openrouter",
-                model="google/gemini-2.0-flash",
+                model="google/gemini-2.5-flash",
                 usage=usage_standard,
             )
         records = tmp_ledger.list_records()
@@ -374,11 +374,11 @@ class TestRecordTurnCostAsync:
         )
         record = await tmp_ledger.record_turn_cost_async(
             provider=ProviderName.OPENROUTER,
-            model="anthropic/claude-haiku-3-5",
+            model="anthropic/claude-haiku-4.5",
             usage=usage,
         )
         assert isinstance(record, CostRecord)
-        assert record.model == "anthropic/claude-haiku-3-5"
+        assert record.model == "anthropic/claude-haiku-4.5"
         assert record.cost_usd > 0.0
 
     @pytest.mark.asyncio
@@ -392,7 +392,7 @@ class TestRecordTurnCostAsync:
         )
         await tmp_ledger.record_turn_cost_async(
             provider=ProviderName.OPENROUTER,
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage,
         )
         summary = tmp_ledger.daily_summary()
@@ -410,7 +410,7 @@ class TestRecordTurnCostAsync:
         )
         await tmp_ledger.record_turn_cost_async(
             provider="openrouter",
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage,
         )
         sync_result = tmp_ledger.daily_summary()
@@ -438,12 +438,12 @@ class TestDailySummary:
         """Custo total acumula múltiplos registros."""
         tmp_ledger.record_turn_cost(
             provider="openrouter",
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage_standard,
         )
         tmp_ledger.record_turn_cost(
             provider="openrouter",
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage_standard,
         )
         summary = tmp_ledger.daily_summary()
@@ -458,7 +458,7 @@ class TestDailySummary:
         # Gravar registro hoje
         tmp_ledger.record_turn_cost(
             provider="openrouter",
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage_standard,
         )
         today = datetime.now(UTC).date()
@@ -486,7 +486,7 @@ class TestDailySummary:
         )
         ledger.record_turn_cost(
             provider="openrouter",
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage_standard,
         )
         summary = ledger.daily_summary()
@@ -512,7 +512,7 @@ class TestSpentQueries:
         """spent_today_usd retorna valor positivo após registro."""
         tmp_ledger.record_turn_cost(
             provider="openrouter",
-            model="anthropic/claude-haiku-3-5",
+            model="anthropic/claude-haiku-4.5",
             usage=usage_standard,
         )
         assert tmp_ledger.spent_today_usd() > 0.0
@@ -528,7 +528,7 @@ class TestSpentQueries:
         for _ in range(3):
             tmp_ledger.record_turn_cost(
                 provider="openrouter",
-                model="google/gemini-2.0-flash",
+                model="google/gemini-2.5-flash",
                 usage=usage_standard,
             )
         total = tmp_ledger.total_spent_usd()
@@ -554,7 +554,7 @@ class TestListRecords:
         for _ in range(4):
             tmp_ledger.record_turn_cost(
                 provider="openrouter",
-                model="google/gemini-2.0-flash",
+                model="google/gemini-2.5-flash",
                 usage=usage_standard,
             )
         assert len(tmp_ledger.list_records()) == 4
@@ -566,7 +566,7 @@ class TestListRecords:
         for _ in range(10):
             tmp_ledger.record_turn_cost(
                 provider="openrouter",
-                model="google/gemini-2.0-flash",
+                model="google/gemini-2.5-flash",
                 usage=usage_standard,
             )
         assert len(tmp_ledger.list_records(limit=3)) == 3
@@ -578,7 +578,7 @@ class TestListRecords:
         for _ in range(3):
             tmp_ledger.record_turn_cost(
                 provider="openrouter",
-                model="google/gemini-2.0-flash",
+                model="google/gemini-2.5-flash",
                 usage=usage_standard,
             )
         records = tmp_ledger.list_records()
@@ -591,7 +591,7 @@ class TestListRecords:
         """Todos os campos do registro são corretamente recuperados."""
         original = tmp_ledger.record_turn_cost(
             provider=ProviderName.OPENROUTER,
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage_standard,
             routing_mode="fixed",
             complexity=ComplexityTier.FAST,

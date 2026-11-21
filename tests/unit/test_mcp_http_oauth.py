@@ -478,7 +478,7 @@ def make_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: igno
             provider_factory=lambda spec: provider,
             ask_pep=ask,
         )
-        session.set_model("anthropic/claude-sonnet-4-5")
+        session.set_model("anthropic/claude-sonnet-4.5")
         return session
 
     (tmp_path / "ws").mkdir(exist_ok=True)

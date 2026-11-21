@@ -1,6 +1,6 @@
 # Sprint — v0.5.3 Sprint 4.1: Modelos por função e correções da rodada real
 
-> **Status:** 📋 Aguardando comando de início (4.1A e 4.1B em sessões próprias) · **ADR:** 053 (novo); emendas aos ADR-031, 050 e 052 · **Achados:** RR-01 a RR-12, R-17 · **CA:** CA-27 a CA-37 · **Origem:** rodada real de 20/11/2026 ([`../rodada-real-sprint4.md`](../rodada-real-sprint4.md)) e pedido do Senhor no mesmo dia
+> **Status:** ✅ Implementada em 20–21/11/2026 (4.1A e 4.1B na mesma sessão, por ordem do Senhor) · **ADR:** 053 (novo); emendas aos ADR-031, 050 e 052 · **Achados:** RR-01 a RR-12, R-17 · **CA:** CA-27 a CA-37 · **Origem:** rodada real de 20/11/2026 ([`../rodada-real-sprint4.md`](../rodada-real-sprint4.md)) e pedido do Senhor no mesmo dia
 
 ## Objetivo
 Fazer o Mordomo, o classificador e os subagents funcionarem de verdade com modelos free, trocáveis para pagos só por configuração, e corrigir o que a primeira rodada real mostrou na memória, nas sessões e na autoproteção. A Sprint 5 só começa depois desta e da rodada real 2.
@@ -168,6 +168,38 @@ Fazer o Mordomo, o classificador e os subagents funcionarem de verdade com model
 - **4.1A:** CA-27 a CA-31 e CA-37 verdes; commit `feat(gateway): v0.5.3 Sprint 4.1A — modelos por função e catálogo vivo`.
 - **4.1B:** CA-32 a CA-36 verdes; commit `feat(memory): v0.5.3 Sprint 4.1B — desfazer, threads e autoproteção`.
 - Depois da 4.1B: o Senhor roda [`../rodada-real-2.md`](../rodada-real-2.md); os achados viram RR-13 em diante; a Sprint 5 só começa com essa rodada analisada.
+
+## Registro de execução (20–21/11/2026)
+O Senhor mandou executar a sprint inteira de uma vez ("execute esta sprint completamente"); 4.1A e 4.1B rodaram na mesma sessão e saíram num commit único (as mudanças se entrelaçam em `tui/session.py`, `gateway/` e testes). Nenhuma chamada paga: só a avaliação do CA-37 foi ao vivo, com 83 requisições `:free` (duas rodadas de 40 e 3 sondagens), US$ 0.
+
+- **1. Catálogo vivo** (`gateway/catalog.py`): cache em `~/.orion/cache/openrouter-models.json`, renovação diária numa thread de fundo só com chave do OpenRouter (`ORION_CATALOG=0` desliga), `status ok|gone|unknown` (catálogo com mais de 7 dias não declara `gone`), `mark_gone` até a próxima renovação, `spec_for` dinâmico registrado no `ModelRegistry.add` (o ledger precifica). Registro corrigido contra o snapshot (`tests/fixtures/openrouter_models_20261120.json`); os `openrouter_id` dos nativos agora usam ponto.
+- **2. Política** (`gateway/model_policy.py`, `settings.models.billing|roles`): `ModelPolicy.configured/inspect/chain/judge`, estados `ok|gone|cooldown|no_key|paid_in_free|unknown_id|incapable`; `router.set_policy` faz os subagents usarem a cadeia (exceto com `models.tiers` explícito); Mordomo e classificador passam por `AgentSession._role_call`.
+- **3. Segundo plano não insiste:** `LLMRequest.single_attempt` (OpenRouter e Anthropic: 1 tentativa), cooldown de 10 min compartilhado, ID inválido (`400/404 not a valid model ID`) vira `gone`; o Mordomo devolve o delta e adia (comportamento que já existia no `MemorySteward.run`); o classificador pergunta.
+- **4. R-17** (`gateway/agent_gateway.py`): troca de candidato no mesmo tier em 429, ID morto ou 5xx; a troca vale para os turnos seguintes do filho; nunca tier FAST numa cadeia mais alta, nunca local, nunca outro provider, nunca pago em modo free; esgotada, `ChainExhausted` com a lista do que foi tentado.
+- **5. Falha visível:** `SessionStatusBar.roles_down` (`memória ✖`, `classificador ✖`, nunca some por largura), marcado também **na partida** quando a função já nasce sem candidato; seção "Modelos por função" e "Catálogo OpenRouter" no `/doctor`.
+- **6. Desfazer que pega:** seção "Corrected by the user" no core (até 100 tokens, antes dos fatos comuns, 30 dias, sem valores reafirmados); `undone_patterns`/`is_superseded` tiram do auto-recall os trechos anteriores ao desfazer e marcam `[superado]` no `recall` explícito; `deprecate_fact` grava `source=user`.
+- **7. `memorize` visível:** `LiveMemory.learned_from_tool` (mesma linha `● aprendi` e mesmo `u`), `● esqueci` para `deprecate_fact` (reaparece ao reabrir: `forgot` em `DISPLAY_METHODS`), cartão com chave, valor, categoria, escopo e status.
+- **8. Thread com contexto:** `SessionNavigator.workspace_switch` (retoma a thread do workspace na janela `memory.thread_resume_hours`, padrão 6; senão semente da daily até 300 tokens); só a CLI liga (`workspace_thread=True`), `--new` força thread nova.
+- **9. Autoproteção** (`governance/self_protection.py`): regra `self_kill` em `classify_command` (Nuclear bloqueado, lê `/proc` só quando aparece `kill`), `interactive_orion` recusado no `run_command`; `AskpassReport.paused()` e `_communicate` descontam a espera pela senha do timeout.
+- **10. Modo de arquivo:** causa real achada (abaixo); `runtime/tools/file_mode.py` aplicado em `write_file`, `edit_file` e `notebook_edit`.
+
+### Desvios e decisões tomadas na execução
+1. **Ordem das cadeias pela avaliação (CA-37).** A primeira rodada mostrou o Nemotron 3.5 Lightning sem JSON em 14 de 14: é modelo de raciocínio e gastava todo o `max_tokens` pensando (sondagem: 200 tokens → texto vazio; `reasoning: {enabled: false}` → JSON em 0,7 s). Mordomo e classificador agora mandam `reasoning: {enabled: false}` no OpenRouter. Na segunda rodada: Super VL 6/6 no Mordomo (p50 1,0 s), Lightning 8/8 no classificador (p50 0,8 s), Lightning 3/6 no Mordomo, as duas Gemma 4 com 429 em todas as chamadas (saturadas, como na rodada real). Cadeias finais: memory `super-vl → lightning → gemma-31b → gemma-26b`; classifier `lightning → super-vl → gemma-26b`; subagent fast `lightning → gemma-26b`, balanced `super-vl → gemma-31b`, heavy `nemotron-3-ultra → super-vl`. O classificador ganhou o Super VL como segunda opção (a spec previa só dois).
+2. **Avaliação com 6 diálogos e 8 comandos** (a spec dizia 8 e 10) para caber no teto de 40 requisições com 4 + 2 candidatos. Relatório em `~/.orion/eval/free-models-<data>.json`.
+3. **Tiers padrão do OpenRouter:** BALANCED ficou `google/gemini-2.5-flash` (a spec dizia Sonnet 5.5) para não multiplicar por 20 o custo do roteamento automático de quem usa pago; HEAVY passou de Sonnet 4.5 para `anthropic/claude-sonnet-5.5` (mais novo e mais barato). A cadeia paga de subagents segue a spec (Haiku/Sonnet/Opus 5.5).
+4. **`fable-5.2`:** o nativo continua `claude-fable-5-1` (com `openrouter_id` `anthropic/claude-fable-5.1`); a 5.2 não entrou no registro estático (o catálogo dinâmico a aceita por settings).
+5. **Apelidos de identidade no core:** a rodada mostrou o modelo gravando `address_user_as`, que caía como fato comum e não mudava o "Address him as". `IDENTITY_ALIASES` mapeia esses apelidos para `user.call_sign`/`user.name`/`user.language` (vence o mais recente).
+6. **RR-12 era da criação, não do `/undo`:** o `/undo` já preservava o modo (`copystat`); o `write_file` criava todo arquivo com `0600` (`tempfile.mkstemp` + `os.replace`, ignorando o `umask`) e o `edit_file` tirava o `+x` de scripts. Corrigido na escrita; o teste cobre os dois caminhos e o `/undo`.
+7. **`roles` aceito em qualquer camada confiável** (a spec dizia só a do usuário): a camada de projeto já exige confiança (`has_risky_content`) e o modo free continua barrando pago.
+8. **Retomada por workspace só pela CLI:** `AgentSession` de biblioteca (testes, lab, daemon) não muda de sessão sozinha; sem daily hoje, nada é criado.
+9. **Cobertura com a suíte inteira** trava no `tests/unit/test_screen_app.py` (timeout do próprio teste sob instrumentação), **igual na linha de base `eb08d38`**, antes desta sprint: problema antigo, registrado como pendência. A medição foi feita em duas passadas (`--cov-append`).
+
+### Validação
+- `ruff` e `mypy` (strict, 211 arquivos) limpos. Suíte padrão: **2697 testes** (eram 2574), verde sem cobertura (`exit 0`, ~2 min).
+- Cobertura com a suíte inteira: **92,87%** (piso 85%); módulos novos: `model_policy` 100%, `navigator` 95%, `agent_gateway` 94%, `core_block` 94%, `catalog` 92%, `self_protection` 89%, `file_mode` 85%. Sob cobertura, 4 testes sensíveis a tempo estouram (`test_screen_app::test_submit_runs_turn_and_records_user_cell`, os dois `test_sprint1_freedom_ui::test_fullscreen_secret_*`, `test_live_memory::test_facts_by_fts_excluding_the_core`, que tem timeout fixo de 8 s com o modelo de embeddings); todos passam isolados com cobertura, e a linha de base `eb08d38` já falhava no mesmo trecho. Pendência técnica, não regressão.
+- Lab: **34 cenários** (eram 30; novo `test_model_roles.py` com 4); 33/34 na rodada completa, e `test_stream::test_cancel_keeps_text_already_shown` passou nas duas reexecuções isoladas (rodou junto com outra carga na máquina).
+- Novos testes: `test_catalog` (11), `test_registry_ids` (4), `test_model_policy` (18), `test_background_retry` (8), `test_subagent_fallback` (6), `test_doctor_models` (3), `test_core_corrections` (8), `test_memorize_visible` (3), `test_thread_resume` (6), `test_self_protection` (30), `test_run_command_askpass_timeout` (4), `test_undo_mode` (6), `memory_eval` CA-32, `memory_eval/live/test_free_models` (opt-in).
+- **CA-27 a CA-31, CA-33, CA-35 e CA-37 ✅; CA-32, CA-34 e CA-36 ✅ automáticos, confirmação na rodada real 2.**
 
 ## Anexo — snapshot do catálogo OpenRouter (20/11/2026)
 Modelos `:free` com `tools` (data de entrada no catálogo):

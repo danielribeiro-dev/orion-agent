@@ -262,3 +262,29 @@ class TestCA20ImplicitSignalPlusSpeech:
         kinds = {e["ref_kind"] for e in s.facts.evidence(int(fact.id or 0))}  # type: ignore[union-attr]
         assert kinds == {"signal", "user_msg"}
         s.shutdown()
+
+
+class TestCA32UndoSticks:
+    """Rodada real de 20/11 (RR-06): "pode me chamar de Chefe", desfeito, voltou depois de reiniciar."""
+
+    async def test_undone_address_never_returns_after_restart(self, user_home: Path) -> None:
+        first, _ = session(
+            user_home,
+            [
+                call("memorize", key="address_user_as", value="Chefe", category="USER_PREFERENCE"),
+                "Entendido, Chefe.",
+                call("deprecate_fact", key="address_user_as"),
+                "Feito, Senhor.",
+            ],
+        )
+        await first.run_turn("Pode me chamar de Chefe")
+        await first.run_turn("Desfaça isso")
+        first.shutdown()
+
+        second, provider = session(user_home, ["Senhor."])
+        await second.run_turn("Como você me chama?")
+        system = system_of(provider)
+        assert 'Address him as "Senhor"' in system
+        assert "- not: address_user_as = Chefe" in system
+        assert "About the user" not in system or "address_user_as: Chefe" not in system
+        second.shutdown()

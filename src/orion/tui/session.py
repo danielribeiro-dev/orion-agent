@@ -23,7 +23,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from rich.console import Console, RenderableType
 
@@ -53,10 +53,12 @@ from orion.gateway.agent_gateway import (
     estimate_stream_usage,
 )
 from orion.gateway.budget import BudgetExceededError, BudgetGuard
+from orion.gateway.catalog import ModelCatalog
 from orion.gateway.circuit_breaker import CircuitBreaker
 from orion.gateway.credentials import ensure_env_file, load_anthropic_key, load_openrouter_key
 from orion.gateway.failover import FailoverEvent, FailoverProvider, build_candidates
 from orion.gateway.ledger import CostLedger
+from orion.gateway.model_policy import ModelPolicy, Role
 from orion.gateway.models import (
     ComplexityTier,
     LLMMessage,
@@ -287,6 +289,8 @@ class AgentSession:
         sink: SessionSink | None = None,
         origin: Origin = "user",
         daily: bool | None = None,
+        workspace_thread: bool = False,
+        new_thread: bool = False,
         steward_model: StewardModel | None = None,
     ) -> None:
         # Sem console a sessão é headless (daemon): nada de modal no terminal (ADR-032).
@@ -427,6 +431,8 @@ class AgentSession:
         wants_daily = daily if daily is not None else (origin in ("user", "daemon") and self.workspace == Path.home().resolve())
         if wants_daily and self.nav is not None:
             self._attach_daily()
+        elif workspace_thread and self.nav is not None:
+            self._attach_workspace(new=new_thread)
         self.last_recall_tokens = 0
         self._project_cache: tuple[tuple[float, ...], str] = ((), "")
         self.autocompact = AutoCompactor(
@@ -456,6 +462,9 @@ class AgentSession:
             self.set_model(self._local_default())
         self.refresh_context_display()
         self.status_bar.model_name = self.selected_model or self.router.tier_model(ComplexityTier.HEAVY)
+        if self.openrouter_key and os.environ.get("ORION_CATALOG", "1") != "0":
+            self.catalog.start_refresh()  # thread de fundo, no máximo 1x/dia (ADR-053)
+        self.refresh_roles_down()
 
     # ── Subagents (Sprint 6) ────────────────────────────────────────
 
@@ -471,6 +480,16 @@ class AgentSession:
         )
         self.router.set_tier_candidates(self.settings.effective.models.tiers)
         self.router.set_prefer_free(self.settings.effective.models.prefer_free)
+        models = self.settings.effective.models
+        self.catalog = ModelCatalog(self.home / "cache" / "openrouter-models.json")
+        self.model_policy = ModelPolicy(
+            self.registry,
+            available=self._model_available,
+            billing=models.effective_billing,
+            roles=models.roles,
+            catalog=self.catalog,
+        )
+        self.router.set_policy(self.model_policy)
         self.agent_catalog: AgentCatalog = self._load_agents()
         self.agent_gateway = AgentGateway(
             registry=self.registry,
@@ -483,6 +502,7 @@ class AgentSession:
                 name: p.tier for name, p in self.settings.effective.models.profiles.items()
             },
             session_id=lambda: self.session_id,
+            policy=self.model_policy,
         )
         self.agent_runner = AgentRunner(
             RunnerDeps(
@@ -544,7 +564,10 @@ class AgentSession:
         """Relê os agentes (após confiar no projeto ou editar ``.orion/agents``)."""
         self.router.set_tier_candidates(self.settings.effective.models.tiers)
         self.router.set_prefer_free(self.settings.effective.models.prefer_free)
+        models = self.settings.effective.models
+        self.model_policy.configure(billing=models.effective_billing, roles=models.roles)
         self.agent_catalog = self._load_agents()
+        self.refresh_roles_down()
         return self.agent_catalog
 
     def trust_project_agents(self) -> bool:
@@ -1295,6 +1318,7 @@ class AgentSession:
             self.memory.on_tool(tool, params, event.output or "", event.success)
         if tool in _MEMORY_TOOLS and event.success:
             self._sync_memory()
+            self._note_memory_tool(tool, event.metadata or {})
         self.renderer.tool_finished(
             tool,
             event.success,
@@ -1428,41 +1452,114 @@ class AgentSession:
         return f"Desfeito: {path}"
 
     async def _classifier_model(self, system: str, user: str) -> str:
-        """Estágio 2 do classificador: tier FAST, origem ``classifier`` com teto próprio."""
+        """Estágio 2 do classificador: cadeia ``classifier`` da política (ADR-053), teto próprio."""
         if not self.online:
             raise RuntimeError("offline")
-        spec = self.registry.require(self.router.tier_model(ComplexityTier.FAST))
-        is_local = spec.provider == ProviderName.OLLAMA
-        self.budget.check(is_local_model=is_local, origin=CLASSIFIER_ORIGIN)
-        request = LLMRequest(
-            model=spec.id,
-            messages=[
-                LLMMessage(role=MessageRole.SYSTEM, content=system),
-                LLMMessage(role=MessageRole.USER, content=user),
-            ],
-            max_tokens=200,
-            complexity_tier=ComplexityTier.FAST,
-            extra_params=self._extra_params(spec),
+        return await self._role_call(
+            "classifier", CLASSIFIER_ORIGIN, system, user, max_tokens=200, tier=ComplexityTier.FAST
         )
-        started = time.monotonic()
-        text = ""
-        usage: TokenUsage | None = None
-        async for chunk in self._provider_factory(spec).stream(request):
-            text += chunk.delta
-            if chunk.usage is not None:
-                usage = chunk.usage
-        record = self.ledger.record_turn_cost(
-            provider=spec.provider,
-            model=spec.id,
-            usage=usage or self._estimate_usage(request.messages, text, 0),
-            routing_mode="classifier",
-            complexity=ComplexityTier.FAST,
-            task_id=self.session_id,
-            latency_ms=(time.monotonic() - started) * 1000,
-            origin=CLASSIFIER_ORIGIN,
-        )
-        self.cost_total += record.cost_usd
-        return text
+
+    # ── Funções de segundo plano (ADR-053) ──────────────────────────
+
+    _ROLE_LABEL: ClassVar[dict[str, str]] = {"memory": "memória", "classifier": "classificador"}
+
+    def _role_candidates(self, role: Role, first: str | None = None) -> list[ModelSpec]:
+        """Cadeia utilizável da função; ``first`` (``memory.steward_model``) vai à frente se servir."""
+        specs: list[ModelSpec] = []
+        if first:
+            spec = self.model_policy.resolve(first)
+            if self.model_policy.judge(role, first, spec).usable and spec is not None:
+                specs.append(spec)
+        specs += [s for s in self.model_policy.chain(role) if s.id != first]
+        return specs
+
+    def refresh_roles_down(self) -> None:
+        """Marca na barra a função ligada que já nasce sem candidato (ADR-053, CA-31).
+
+        Só vale online (offline já aparece na barra) e para funções ligadas: o Mordomo com
+        ``memory.steward`` e o estágio 2 do classificador.
+        """
+        if not self.online:
+            return
+        if os.environ.get("ORION_CLASSIFIER_MODEL", "1") != "0":
+            self._set_role_down("classifier", not self.model_policy.has_model("classifier"))
+        steward_on = self.settings.effective.memory.steward and os.environ.get("ORION_STEWARD_MODEL", "1") != "0"
+        if steward_on and self.memory is not None:
+            self._set_role_down("memory", not self._steward_candidates())
+
+    def _set_role_down(self, role: Role, down: bool) -> None:
+        label = self._ROLE_LABEL.get(role, role)
+        current = [r for r in self.status_bar.roles_down if r != label]
+        self.status_bar.roles_down = [*current, label] if down else current
+
+    async def _role_call(
+        self,
+        role: Role,
+        origin: str,
+        system: str,
+        user: str,
+        *,
+        max_tokens: int,
+        tier: ComplexityTier,
+        first: str | None = None,
+    ) -> str:
+        """Uma chamada de função de segundo plano: um candidato por vez, uma tentativa cada.
+
+        429 põe o candidato em cooldown, ID morto o marca ``gone`` e a cadeia segue. Esgotada a
+        cadeia, a barra mostra ``<função> ✖`` e levanta ``RuntimeError`` (o Mordomo adia, o
+        classificador pergunta ao Senhor). ``BudgetExceededError`` sobe intacto.
+        """
+        candidates = self._role_candidates(role, first)
+        tried: list[str] = []
+        for spec in candidates:
+            self.budget.check(is_local_model=spec.is_local, origin=origin)
+            extra = self._extra_params(spec)
+            if spec.provider == ProviderName.OPENROUTER:
+                # Extração e classificação não precisam pensar: modelos de raciocínio (Nemotron
+                # Lightning) gastavam todo o max_tokens pensando e não devolviam JSON (CA-37).
+                extra["reasoning"] = {"enabled": False}
+            request = LLMRequest(
+                model=spec.id,
+                messages=[
+                    LLMMessage(role=MessageRole.SYSTEM, content=system),
+                    LLMMessage(role=MessageRole.USER, content=user),
+                ],
+                max_tokens=max_tokens,
+                complexity_tier=tier,
+                extra_params=extra,
+                single_attempt=True,
+            )
+            started = time.monotonic()
+            text = ""
+            usage: TokenUsage | None = None
+            try:
+                async for chunk in self._provider_factory(spec).stream(request):
+                    text += chunk.delta
+                    if chunk.usage is not None:
+                        usage = chunk.usage
+            except BudgetExceededError:
+                raise
+            except Exception as exc:  # 429, ID morto, rede: próximo candidato
+                reason = self.model_policy.report_failure(role, spec.id, exc)
+                tried.append(f"{spec.id} ({reason})")
+                continue
+            record = self.ledger.record_turn_cost(
+                provider=spec.provider,
+                model=spec.id,
+                usage=usage or self._estimate_usage(request.messages, text, 0),
+                routing_mode=role,
+                complexity=tier,
+                task_id=self.session_id,
+                latency_ms=(time.monotonic() - started) * 1000,
+                origin=origin,
+            )
+            self.cost_total += record.cost_usd
+            self.model_policy.report_success(role)
+            self._set_role_down(role, False)
+            return text
+        self._set_role_down(role, True)
+        detail = ", ".join(tried) if tried else "nenhum candidato utilizável"
+        raise RuntimeError(f"{self._ROLE_LABEL.get(role, role)} sem modelo ({detail})")
 
     # ── Governança ──────────────────────────────────────────────────
 
@@ -1763,58 +1860,20 @@ class AgentSession:
         return live
 
     def _steward_candidates(self) -> list[ModelSpec]:
-        """Classe Haiku/Flash, com reserva free; nunca cai em silêncio para FAST fraco ou local."""
-        ids = [self.settings.effective.memory.steward_model] if self.settings.effective.memory.steward_model else []
-        ids += ["claude-haiku-5-5", "google/gemini-2.0-flash", "google/gemma-4-31b-it:free"]
-        specs: list[ModelSpec] = []
-        for model_id in dict.fromkeys(i for i in ids if i):
-            spec = self.registry.get(model_id)
-            if spec is not None and not spec.is_local and self._model_available(spec):
-                specs.append(spec)
-        return specs
+        """Cadeia ``memory`` da política (ADR-053), com ``memory.steward_model`` à frente."""
+        return self._role_candidates("memory", self.settings.effective.memory.steward_model)
 
     async def _steward_model(self, system: str, user: str) -> str:
         """Uma chamada do Mordomo (``origin=memory``, teto diário próprio); sem modelo, adia."""
-        candidates = self._steward_candidates()
-        if not candidates:
-            raise RuntimeError("nenhum modelo adequado para o Mordomo (adiado)")
-        last: Exception | None = None
-        for spec in candidates:
-            try:
-                self.budget.check(origin=STEWARD_ORIGIN)
-                request = LLMRequest(
-                    model=spec.id,
-                    messages=[
-                        LLMMessage(role=MessageRole.SYSTEM, content=system),
-                        LLMMessage(role=MessageRole.USER, content=user),
-                    ],
-                    max_tokens=1200,
-                    complexity_tier=ComplexityTier.BALANCED,
-                    extra_params=self._extra_params(spec),
-                )
-                started = time.monotonic()
-                text = ""
-                usage: TokenUsage | None = None
-                async for chunk in self._provider_factory(spec).stream(request):
-                    text += chunk.delta
-                    if chunk.usage is not None:
-                        usage = chunk.usage
-                self.ledger.record_turn_cost(
-                    provider=spec.provider,
-                    model=spec.id,
-                    usage=usage or self._estimate_usage(request.messages, text, 0),
-                    routing_mode="memory",
-                    complexity=ComplexityTier.BALANCED,
-                    task_id=self.session_id,
-                    latency_ms=(time.monotonic() - started) * 1000,
-                    origin=STEWARD_ORIGIN,
-                )
-                return text
-            except BudgetExceededError:
-                raise
-            except Exception as exc:  # 429, rede: tenta o próximo da mesma classe
-                last = exc
-        raise RuntimeError(f"Mordomo sem resposta: {last}")
+        return await self._role_call(
+            "memory",
+            STEWARD_ORIGIN,
+            system,
+            user,
+            max_tokens=1200,
+            tier=ComplexityTier.BALANCED,
+            first=self.settings.effective.memory.steward_model,
+        )
 
     def _on_engine_message(self, message: LLMMessage) -> None:
         """Grava cada mensagem e alimenta o delta do Mordomo (pedido e resposta final)."""
@@ -1869,6 +1928,25 @@ class AgentSession:
         for question in self.memory.take_questions():
             self.renderer.warn(f"memória: {question}")
         self.memory.end_turn()
+
+    def _note_memory_tool(self, tool: str, metadata: dict[str, Any]) -> None:
+        """``memorize`` vira linha "aprendi" (desfazível com ``u``); ``deprecate_fact``, "esqueci" (RR-07)."""
+        if self.memory is None:
+            return
+        if tool == "memorize" and metadata.get("fact_id") is not None and self.facts is not None:
+            try:
+                fact = self.facts.get_by_id(int(metadata["fact_id"]))
+            except Exception:
+                fact = None
+            if fact is not None:
+                self.memory.learned_from_tool(fact)
+        elif tool == "deprecate_fact" and metadata.get("deprecated"):
+            show = getattr(self.renderer, "forgot", None)
+            label = str(metadata.get("key", ""))
+            if callable(show):
+                show(label)
+            else:
+                self.renderer.agent_line(f"● esqueci: {label}")
 
     def _note_learned_on_daily(self, items: list[str]) -> None:
         """"Hoje aprendi" no cartão da daily (daemon e voz não mostram a linha)."""
@@ -2060,6 +2138,18 @@ class AgentSession:
         self.refresh_core()
         self._redraw_history(echo)
         return switch.notice
+
+    def _attach_workspace(self, *, new: bool = False) -> str:
+        """TUI num repo (RR-08): retoma a thread recente do workspace ou nasce com a daily."""
+        assert self.nav is not None
+        try:
+            switch = self.nav.workspace_switch(
+                resume_hours=self.settings.effective.memory.thread_resume_hours, new=new
+            )
+        except Exception:
+            logger.exception("AgentSession: contexto do workspace indisponível")
+            return ""
+        return self._apply_switch(switch) if switch is not None else ""
 
     def _attach_daily(self, echo: str = "") -> str:
         """TUI em ``~``, ``--daily``, daemon e voz: a conversa é a daily do dia."""

@@ -265,7 +265,7 @@ def make_daemon(
 
     def factory(**kwargs: Any) -> AgentSession:
         session = default_session_factory(provider_factory=lambda spec: provider, **kwargs)
-        session.set_model("anthropic/claude-sonnet-4-5")
+        session.set_model("anthropic/claude-sonnet-4.5")
         if mode is not None:
             session.set_mode(mode)
         return session

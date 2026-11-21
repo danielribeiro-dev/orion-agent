@@ -449,6 +449,19 @@ class FactsStore:
         ).fetchall()
         return [self._row_to_entry(r) for r in rows]
 
+    def corrections(self, since: str, limit: int = 50) -> list[FactEntry]:
+        """Fatos que o Senhor desfez desde *since* (ISO): DEPRECATED, ``source=user``, sem sucessor.
+
+        Viram a seção "Correções" do core (RR-06): o que foi desfeito precisa ser dito ao modelo,
+        senão o transcript e o recall puxam o valor antigo de volta.
+        """
+        rows = self._db().execute(
+            "SELECT * FROM facts WHERE status = 'DEPRECATED' AND source = 'user' AND superseded_by IS NULL "
+            "AND updated_at >= ? ORDER BY updated_at DESC, id DESC LIMIT ?",
+            (since, limit),
+        ).fetchall()
+        return [self._row_to_entry(r) for r in rows]
+
     def search_text(
         self,
         query: str,

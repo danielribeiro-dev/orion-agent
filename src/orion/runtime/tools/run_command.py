@@ -22,9 +22,12 @@ import contextlib
 import dataclasses
 import logging
 import os
+import time
+from collections.abc import Callable
 from typing import Any
 
 from orion.governance.askpass import AskpassBroker, AskpassReport, rewrite_sudo, uses_sudo
+from orion.governance.self_protection import interactive_orion
 from orion.runtime.provider import RuntimeResult
 from orion.runtime.tools.base import BaseTool
 from orion.runtime.tools.shells import ShellManager
@@ -82,6 +85,13 @@ class RunCommandTool(BaseTool):
         """
         if not command or not command.strip():
             return RuntimeResult.fail("run_command: 'command' parameter is required and must be non-empty.")
+        if interactive_orion(command):
+            # RR-10: a TUI do ORION dentro de uma tool fica presa até o timeout (rodada de 20/11).
+            return RuntimeResult.fail(
+                "run_command: 'orion' opens the interactive TUI and cannot run inside a tool. "
+                "Ask the user to open it in a terminal; non-interactive forms work "
+                "(orion --version, orion daemon status, orion update --check)."
+            )
 
         if run_in_background:
             if self._shells is None:
@@ -100,13 +110,19 @@ class RunCommandTool(BaseTool):
         if self._askpass is not None and uses_sudo(command):
             async with self._askpass.session(command) as (askpass_env, report):
                 result = await self._run_foreground(
-                    rewrite_sudo(command), timeout, cwd, {**(env or {}), **askpass_env}
+                    rewrite_sudo(command), timeout, cwd, {**(env or {}), **askpass_env}, paused=report.paused
                 )
             return _with_askpass_report(result, report)
         return await self._run_foreground(command, timeout, cwd, env)
 
     async def _run_foreground(
-        self, command: str, timeout: float, cwd: str | None, env: dict[str, str] | None
+        self,
+        command: str,
+        timeout: float,
+        cwd: str | None,
+        env: dict[str, str] | None,
+        *,
+        paused: Callable[[], float] | None = None,
     ) -> RuntimeResult:
         merged_env: dict[str, str] | None = None
         if env:
@@ -127,7 +143,7 @@ class RunCommandTool(BaseTool):
             )
 
             try:
-                raw, _stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+                raw, _stderr = await _communicate(proc, timeout, paused)
             except TimeoutError:
                 timed_out = True
                 _kill_process_group(proc)
@@ -165,6 +181,26 @@ class RunCommandTool(BaseTool):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+async def _communicate(
+    proc: asyncio.subprocess.Process, timeout: float, paused: Callable[[], float] | None
+) -> tuple[bytes, bytes]:
+    """``communicate`` com timeout que não conta a espera pelo Senhor (pedido de senha, RR-11)."""
+    if paused is None:
+        return await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    task = asyncio.ensure_future(proc.communicate())
+    started = time.monotonic()
+    while True:
+        remaining = timeout - (time.monotonic() - started - paused())
+        if remaining <= 0:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+            raise TimeoutError
+        done, _ = await asyncio.wait({task}, timeout=min(remaining, 1.0))
+        if done:
+            return task.result()
 
 
 def _with_askpass_report(result: RuntimeResult, report: AskpassReport) -> RuntimeResult:

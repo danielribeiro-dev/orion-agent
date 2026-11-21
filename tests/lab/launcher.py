@@ -49,6 +49,7 @@ def main() -> None:
             provider_factory=lambda spec: provider,
             sink=parts.renderer,
             daily=True if args.daily else None,
+            workspace_thread=not args.daily,
         )
         session.set_model(args.model)
         screen = ScreenApp(session, parts, status_bar, home=home)
@@ -65,6 +66,7 @@ def main() -> None:
         home=home,
         provider_factory=lambda spec: provider,
         daily=True if args.daily else None,
+        workspace_thread=not args.daily,
     )
     session.set_model(args.model)
     if cli.console.is_terminal:

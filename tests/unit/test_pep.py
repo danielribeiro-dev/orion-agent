@@ -415,7 +415,7 @@ async def test_pep_blocks_mutations_when_safe_holding_active(
 
     workspace = WorkspaceScope(roots=[tmp_path])
     cb = CircuitBreaker(
-        primary_model_id="anthropic/claude-sonnet-4-5",
+        primary_model_id="anthropic/claude-sonnet-4.5",
         primary_model_tier=ComplexityTier.HEAVY,
         config=CircuitBreakerConfig(failure_threshold=1),
     )
@@ -445,7 +445,7 @@ async def test_pep_allows_read_operations_during_safe_holding(
 
     workspace = WorkspaceScope(roots=[tmp_path])
     cb = CircuitBreaker(
-        primary_model_id="anthropic/claude-sonnet-4-5",
+        primary_model_id="anthropic/claude-sonnet-4.5",
         primary_model_tier=ComplexityTier.HEAVY,
         config=CircuitBreakerConfig(failure_threshold=1),
     )
@@ -476,7 +476,7 @@ async def test_pep_allows_mutations_when_user_intentionally_uses_lite_model(
 
     workspace = WorkspaceScope(roots=[tmp_path])
     cb = CircuitBreaker(
-        primary_model_id="google/gemini-2.0-flash-lite",
+        primary_model_id="google/gemini-2.5-flash-lite",
         primary_model_tier=ComplexityTier.FAST,
         config=CircuitBreakerConfig(failure_threshold=1),
         intentional_lite_mode=True,  # User's intentional choice

@@ -83,7 +83,7 @@ async def test_equi_tier_failover_is_visible_and_uses_openrouter_slug() -> None:
     b = breaker()
     p = FailoverProvider(chain(Fake(error=DOWN), router, Fake("local")), b, on_event=events.append)
     assert await run(p) == "via-or"
-    assert router.calls == ["anthropic/claude-opus-5-5"]
+    assert router.calls == ["anthropic/claude-opus-5.5"]
     assert len(events) == 1 and not events[0].downgrade
     assert p.served and p.served.provider == ProviderName.OPENROUTER
     assert p.served.pricing_model == "claude-opus-5-5"  # tarifa do modelo, não do local

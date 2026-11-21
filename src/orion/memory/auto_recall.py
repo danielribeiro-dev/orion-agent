@@ -15,7 +15,9 @@ import asyncio
 import contextlib
 import logging
 import re
+import unicodedata
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +84,51 @@ class _SafeTimeline:
     async def search_lexical(self, query: str, limit: int = 20) -> list[TimelineRecord]:
         safe = fts_query(query)
         return await self._inner.search_lexical(safe, limit=limit) if safe else []
+
+
+# ── Correções do Senhor (RR-06) ─────────────────────────────────────────────
+
+#: Trechos anteriores a um desfazer não voltam ao auto-recall por 30 dias.
+UNDONE_DAYS = 30
+Undone = list[tuple[re.Pattern[str], datetime]]
+
+
+def _fold_text(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def _aware(moment: datetime) -> datetime:
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def undone_patterns(facts: FactsStore | None, *, days: int = UNDONE_DAYS) -> Undone:
+    """Valores que o Senhor desfez (palavra inteira, sem acento nem caixa) e quando."""
+    if facts is None:
+        return []
+    since = (datetime.now(UTC) - timedelta(days=days)).isoformat()
+    try:
+        corrections = facts.corrections(since)
+    except Exception as exc:  # noqa: BLE001 - memória nunca derruba o recall
+        logger.info("AutoRecall: correções indisponíveis (%s).", exc)
+        return []
+    out: Undone = []
+    for fact in corrections:
+        value = " ".join(_fold_text(fact.value).split())
+        if len(value) < 3:
+            continue  # "ok", "s": casaria com tudo
+        pattern = re.compile(r"(?<!\w)" + re.escape(value) + r"(?!\w)")
+        out.append((pattern, _aware(fact.updated_at)))
+    return out
+
+
+def is_superseded(text: str, when: datetime | None, undone: Undone) -> bool:
+    """O trecho cita um valor desfeito e é anterior ao desfazer (ou sem data)."""
+    if not undone:
+        return False
+    folded = " ".join(_fold_text(text).split())
+    moment = _aware(when) if when is not None else None
+    return any(pattern.search(folded) and (moment is None or moment <= at) for pattern, at in undone)
 
 
 class AutoRecall:
@@ -222,18 +269,20 @@ class AutoRecall:
 
     async def _episodes(self, query: str, session_id: str, budget: int) -> list[str]:
         result = await self.retrieve(query, limit=10, token_budget=budget)
+        undone = undone_patterns(self._facts)
         lines: list[str] = []
         used = 0
         for record in result.records:
+            when: datetime | None
             if isinstance(record, TimelineRecord):
                 if record.session_id == session_id or record.event_type == "day_marker":
                     continue
-                text, tag, ref = record.content, "histórico", f"timeline:{record.id}"
+                text, tag, ref, when = record.content, "histórico", f"timeline:{record.id}", record.timestamp
             else:
                 if session_id and record.metadata.get("session_id") == session_id:
                     continue
-                text, tag, ref = record.text, "episódio", f"vector:{record.id}"
-            if _is_noise(text, query):
+                text, tag, ref, when = record.text, "episódio", f"vector:{record.id}", record.created_at
+            if _is_noise(text, query) or is_superseded(text, when, undone):
                 continue
             line = f"- [{tag}] " + " ".join(text.split())[:_SNIPPET_CHARS]
             cost = _tokens(line)

@@ -18,10 +18,14 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from orion.gateway.classifier import ClassificationResult, ComplexityClassifier
 from orion.gateway.models import ComplexityTier, LLMMessage, ModelSpec
 from orion.gateway.registry import ModelRegistry
+
+if TYPE_CHECKING:
+    from orion.gateway.model_policy import ModelPolicy
 
 # ---------------------------------------------------------------------------
 # Enumerações e Contratos de Roteamento
@@ -46,7 +50,7 @@ class RoutingDecision:
     """Decisão de roteamento produzida pelo ModelRouter.
 
     Attributes:
-        selected_model: ID canônico do modelo escolhido (ex: 'anthropic/claude-haiku-3-5').
+        selected_model: ID canônico do modelo escolhido (ex: 'anthropic/claude-haiku-4.5').
         complexity: Tier de complexidade determinado para o turno.
         mode: Modo de operação (AUTO ou FIXED) que gerou esta decisão.
         reason: Justificativa legível por humanos da seleção.
@@ -73,9 +77,9 @@ class RoutingDecision:
 # Modelo padrão para cada tier — pode ser sobrescrito na configuração do router.
 # Escolhas priorizando custo-benefício e latência por tier.
 DEFAULT_TIER_MODELS: dict[ComplexityTier, str] = {
-    ComplexityTier.FAST: "google/gemini-2.0-flash-lite",
-    ComplexityTier.BALANCED: "google/gemini-2.0-flash",
-    ComplexityTier.HEAVY: "anthropic/claude-sonnet-4-5",
+    ComplexityTier.FAST: "google/gemini-2.5-flash-lite",
+    ComplexityTier.BALANCED: "google/gemini-2.5-flash",
+    ComplexityTier.HEAVY: "anthropic/claude-sonnet-5.5",
 }
 
 
@@ -131,12 +135,12 @@ _PATTERN_SET_FIXED = re.compile(
 # Atalhos de linguagem natural para nomes canônicos de modelo
 _MODEL_ALIASES: dict[str, str] = {
     # Claude
-    "claude opus": "anthropic/claude-opus-4-5",
-    "claude sonnet": "anthropic/claude-sonnet-4-5",
-    "claude haiku": "anthropic/claude-haiku-3-5",
-    "opus": "anthropic/claude-opus-4-5",
-    "sonnet": "anthropic/claude-sonnet-4-5",
-    "haiku": "anthropic/claude-haiku-3-5",
+    "claude opus": "anthropic/claude-opus-4.5",
+    "claude sonnet": "anthropic/claude-sonnet-4.5",
+    "claude haiku": "anthropic/claude-haiku-4.5",
+    "opus": "anthropic/claude-opus-4.5",
+    "sonnet": "anthropic/claude-sonnet-4.5",
+    "haiku": "anthropic/claude-haiku-4.5",
     # Claude 5 nativo
     "fable": "claude-fable-5-1",
     "claude fable": "claude-fable-5-1",
@@ -145,20 +149,20 @@ _MODEL_ALIASES: dict[str, str] = {
     "haiku 5": "claude-haiku-5-5",
     # Gemini
     "gemini pro": "google/gemini-2.5-pro",
-    "gemini flash": "google/gemini-2.0-flash",
-    "gemini flash lite": "google/gemini-2.0-flash-lite",
-    "flash": "google/gemini-2.0-flash",
-    "flash lite": "google/gemini-2.0-flash-lite",
-    "gemini": "google/gemini-2.0-flash",
+    "gemini flash": "google/gemini-2.5-flash",
+    "gemini flash lite": "google/gemini-2.5-flash-lite",
+    "flash": "google/gemini-2.5-flash",
+    "flash lite": "google/gemini-2.5-flash-lite",
+    "gemini": "google/gemini-2.5-flash",
     # GPT
     "gpt4": "openai/gpt-4o",
     "gpt-4o": "openai/gpt-4o",
     "gpt4o": "openai/gpt-4o",
     # DeepSeek
-    "deepseek": "deepseek/deepseek-r1",
-    "r1": "deepseek/deepseek-r1",
+    "deepseek": "deepseek/deepseek-r1-0528",
+    "r1": "deepseek/deepseek-r1-0528",
     # Mistral
-    "mistral": "mistralai/mistral-small-3.1",
+    "mistral": "mistralai/mistral-small-3.1-24b-instruct",
     # Qwen
     "qwen": "qwen/qwen-2.5-72b-instruct",
 }
@@ -180,13 +184,13 @@ class ModelRouter:
         >>> router = ModelRouter(registry=registry)
         >>> decision = router.route("List all Python files in src/")
         >>> decision.selected_model
-        'google/gemini-2.0-flash-lite'
+        'google/gemini-2.5-flash-lite'
         >>> decision.complexity
         <ComplexityTier.FAST: 'fast'>
 
         >>> decision = router.route("/plan Refactor the auth layer to use JWT")
         >>> decision.selected_model
-        'anthropic/claude-sonnet-4-5'
+        'anthropic/claude-sonnet-5.5'
         >>> decision.complexity
         <ComplexityTier.HEAVY: 'heavy'>
     """
@@ -216,6 +220,7 @@ class ModelRouter:
         self._mode: RoutingMode = default_mode
         self._fixed_model: str | None = fixed_model
         self._tier_candidates: dict[ComplexityTier, list[str]] = {}
+        self._policy: ModelPolicy | None = None
         self._prefer_free = False
 
         # Valida o modelo fixo inicial, se fornecido
@@ -270,6 +275,10 @@ class ModelRouter:
         self._tier_candidates = parsed
         return notes
 
+    def set_policy(self, policy: ModelPolicy | None) -> None:
+        """Cadeias de subagents vindas da política de modelos por função (ADR-053)."""
+        self._policy = policy
+
     def set_prefer_free(self, value: bool) -> None:
         """Liga/desliga a preferência por modelos ``:free`` nos tiers (``models.prefer_free``)."""
         self._prefer_free = value
@@ -281,6 +290,8 @@ class ModelRouter:
         """Candidatos do tier em ordem: o configurado ou os padrões (nativo, depois o outro catálogo)."""
         if tier in self._tier_candidates:
             return list(self._tier_candidates[tier])
+        if self._policy is not None:
+            return self._policy.configured("subagent", tier)
         defaults = self._free_for_tier(tier) if self._prefer_free else []
         if self._tier_models[tier] not in defaults:
             defaults.append(self._tier_models[tier])
@@ -309,10 +320,16 @@ class ModelRouter:
                 "declare model_tier: balanced or drop the mutating tools"
             )
         tried: list[str] = []
+        policy = self._policy
         for model_id in self.tier_candidates(tier):
-            spec = self._registry.get(model_id)
+            spec = policy.resolve(model_id) if policy is not None else self._registry.get(model_id)
             if spec is None or not spec.supports_tool_use:
                 continue
+            if policy is not None:
+                link = policy.judge("subagent", model_id, spec)
+                if link.state not in ("ok", "no_key"):
+                    tried.append(f"{model_id} ({link.state})")
+                    continue
             if not available(spec):
                 tried.append(f"{model_id} (unavailable)")
                 continue

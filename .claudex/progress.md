@@ -5,7 +5,7 @@
 - **Repositório:** `orion-agent`
 - **Fase Atual:** Fase 5 (v0.5.0 Claude-Grade Agent) **EM ANDAMENTO** 🟡 (Sprint 0 concluída; v0.4.0 implementada, tags/merge pendentes)
 - **Linhas de Código em `src/`:** ~16.300 linhas de produção
-- **Testes:** 2574 passando, cobertura global 93% (medido em 17/11/2026 após a v0.5.3 Sprint 4) ✅
+- **Testes:** 2697 passando, cobertura global 92,87% (medido em 21/11/2026 após a v0.5.3 Sprint 4.1) ✅
 
 ---
 
@@ -256,6 +256,8 @@ Especificação: `docs/planning/versions/v0.5.0/VERSION.md`. Voz e daemon de voz
 
 
 ## v0.5.3 Memória Viva e Núcleo Livre
+- Rodada real (20/11/2026): Mordomo e classificador sem modelo (IDs mortos, free saturado), 15/19 IDs do OpenRouter fora do catálogo, "Chefe" voltou, `memorize` invisível, thread sem contexto, `pkill -f orion`, `sudo` cortado. Análise em `rodada-real-sprint4.md`.
+- Sprint 4.1 (20–21/11/2026): catálogo vivo, política de modelos por função (`models.billing: free|paid`, `models.roles`), segundo plano sem insistência, R-17, `memória ✖`/`classificador ✖` e `/doctor`, correções no core e recall, `memorize` com `● aprendi`/`u`, thread de repo retomada ou com semente da daily, autoproteção (`self_kill`, TUI dentro de tool, timeout do `sudo`), modo de arquivo pelo `umask`. Avaliação ao vivo dos free (US$ 0): Super VL 6/6 Mordomo, Lightning 8/8 classificador. CA-27 a CA-37 ✅ automáticos (CA-32/34/36 aguardam a rodada real 2). 2697 testes, cobertura 92,87%, lab 34 cenários.
 - Sprint 4 (17/11/2026): histórico visível ao entrar numa sessão (`history_view` sobre as entradas cruas, células adiadas na tela cheia, scrollback no clássico; CA-26), Fatos v2 com linhagem bitemporal, escopo, FTS5 e `fact_evidence` (migração com backup), core congelado `<orion_core>` no lugar do manifesto, detector de saliência, Mordomo com evidência ancorada em thread própria (`steward.py`, `live.py`), observações locais, sinais implícitos, linha `● aprendi · u desfaz` e `/memory undo`, diretivas com gatilho, recall fora do transcript (só refs) e auto-recall por FTS5. 2574 testes, cobertura 93%. CA-09, CA-10, CA-18, CA-19, CA-20 e CA-26 ✅ (roteirizados).
 - Sprint 3 (16/11/2026): `sessions.db` com FTS5 e migração com backup (`sessions/index.py`), daily por data com virada às 04:00 na primeira atividade, cartão determinístico e resumo de abertura (`daily.py`, `clock.py`), threads com link na daily, `session_branch`/`session_switch` e `/branch`/`/merge` persistidos (`navigator.py`; `BranchManager` removido), `/resume` em árvore com filtros por data e `/rename`, `--daily`; daemon e TUI em `~` na daily. Correção: modais da tela cheia engoliam `n`/`N`/`/`/`?`. 2482 testes, cobertura 93%, lab 29/29. CA-11 e CA-13 ✅; CA-12 roteirizado ✅.
 - Sprint 2 (16/11/2026): faixas por reversibilidade (`bands.py`) com blocklist rígida, classificador em dois estágios cego às saídas de tool (`classifier.py`, origem `classifier`), motor de reversibilidade com lixo do ORION e `refs/orion/undo` (`reversibility.py`), aprovação do plano com passos de presença (`grants.py`), modos `plan/ask/auto/full`, negações devolvidas ao modelo, pendências na Inbox sem humano, `/undo [list|id]` e `undo_last`. 2438 testes, cobertura 93%, lab 28/28. CA-06 e CA-08 ✅; CA-07 automático ✅ (polkit no GNOME pendente).

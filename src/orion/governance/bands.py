@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 
 from orion.governance.paths import Zone, zone_of
 from orion.governance.permissions import ActionLevel, WorkspaceScope
+from orion.governance.self_protection import ProcReader, self_kill_target
 
 # ---------------------------------------------------------------------------
 # Faixas
@@ -264,6 +265,8 @@ class BandContext:
     current_branch: Callable[[Path], str | None] | None = None
     #: Dispositivos montados em ``/``, ``/boot``, ``/home`` (e o disco-pai). Injetável.
     root_devices: Callable[[], frozenset[str]] | None = None
+    #: Processos do ORION, ancestrais e descendentes (RR-10). Injetável; padrão lê ``/proc``.
+    processes: ProcReader | None = None
 
     def zone(self, path: str | Path) -> Zone:
         target = self.resolve(path)
@@ -670,6 +673,15 @@ def classify_command(command: str, ctx: BandContext) -> BandVerdict:
         return BandVerdict(Band.NUCLEAR, f"blocklist: {blocked}", f"blocklist:{blocked}", blocked=True)
     if _ORION_SECRET.search(text):
         return BandVerdict(Band.NUCLEAR, "toca segredos do ORION", "secret", blocked=True)
+    victim = self_kill_target(text, ctx.processes)
+    if victim is not None:
+        # RR-10: vale em todos os modos (full incluso); reiniciar o ORION é decisão do Senhor.
+        return BandVerdict(
+            Band.NUCLEAR,
+            f"encerraria o próprio ORION ({victim.comm}, pid {victim.pid})",
+            "self_kill",
+            blocked=True,
+        )
     opaque = bool(_OPAQUE.search(text))
     segments = _tokenize(text.replace("\n", " ; "))
     if segments is None:
