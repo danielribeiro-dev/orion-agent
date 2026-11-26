@@ -14,6 +14,7 @@ Este documento estabelece as **regras imutáveis de engenharia** do `orion-agent
    - Nenhuma ferramenta mutante de sistema (gravar arquivo, executar script, abrir porta de rede, matar processo) pode ser disparada sem passar pela validação determinística do PEP.
    - O PEP opera com "Deny by Default" e 4 níveis estritos (`LEVEL_0` a `LEVEL_3`).
    - **A partir da v0.5.3 (ADR-046 a 048):** o PEP decide por **raio de destruição e reversibilidade** em quatro faixas (`LIVRE`, `CLASSIFICADA`, `PRESENÇA`, `NUCLEAR`) mais uma blocklist rígida; escopo = espaço do usuário, não o cwd. "Deny by default" passa a significar: tool sem faixa declarada é `NUCLEAR`, e sem humano, Presença e Nuclear viram pendência na Inbox, nunca execução. Nuclear exige presença verificada (polkit/PAM/fprintd) e nenhum modo, hook, regra, subagent ou agendamento o contorna. A senha do SO nunca entra no contexto do modelo, no transcript, na auditoria ou nos logs.
+   - **A partir da v0.5.4 (ADR-054, 059, 061):** falha do classificador é decidida pelo modo (`auto` executa o reversível com snapshot); quinta faixa `EXTERNA` (mensagem a terceiros) atendida só pelo OutboundGate, com configuração protegida; confiança aprendida só por oferta aceita pelo Senhor e nunca acima de PRESENÇA.
 3. **Padrão Action-Observation Event Stream**:
    - Todo o loop cognitivo do agente emite instâncias imutáveis de `Action` e processa retornos encapsulados em `Observation` via `EventBus`.
    - Limite estrito de turn budgeting (teto máximo de 20 passos por tarefa).

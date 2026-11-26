@@ -1,10 +1,19 @@
 # O.R.I.O.N — Active Context (Memória de Sessão de Desenvolvimento)
 
-> **Data de Atualização:** 21/11/2026 (v0.5.3 Sprint 4.1 implementada)  
-> **Status Atual:** v0.5.3 "Memória Viva e Núcleo Livre" em execução: Sprints 0 a 4 implementadas (16–17/11/2026); rodada real de 20/11 analisada; **Sprint 4.1 (modelos por função e correções) implementada em 20–21/11/2026**. Próximo: rodada real 2 (`rodada-real-2.md`), depois Sprint 5. v0.5.2 e anteriores publicadas (tags até v0.5.2). 2697 testes, cobertura 92,87%, lab 34 cenários.  
-> **Fase Ativa:** v0.5.3 — rodada real 2 com o Senhor; depois Sprints 5 e 6. Spec em `docs/planning/versions/v0.5.3/`, ADR-053.  
-> **Branch Ativo:** `feat/v0.5.3-memoria-viva` (de `feat/v0.5.2-bridge`; enviada ao GitHub até `a46ef4c`; Sprint 4, documentos da sessão remota de 17/11, spec e implementação da 4.1 estão só locais). Sem tag até a versão fechar.  
+> **Data de Atualização:** 25/11/2026 (v0.5.4 Sprint 0 concluída)  
+> **Status Atual:** **v0.5.4 "Mãos Livres" (emergência)** — Sprint 0 (spec e ADR-054 a 061) concluída em 25/11/2026. v0.5.3 congelada depois da Sprint 4.1 (Sprints 5 e 6 retomam depois). 2697 testes, cobertura 92,87%, lab 34 cenários.  
+> **Fase Ativa:** v0.5.4 — próximo: comando "iniciar Sprint 1 da v0.5.4" em sessão própria. Spec em `docs/planning/versions/v0.5.4/`.  
+> **Branch Ativo:** `feat/v0.5.3-memoria-viva` (a Sprint 1 cria `feat/v0.5.4-maos-livres` a partir dela). Sem tag até a versão fechar.  
 > **Regra Suprema:** Nenhuma linha de código em `src/` é escrita sem o comando explícito de início da Sprint correspondente (Doc-First).
+
+---
+
+## v0.5.4 Mãos Livres (25/11/2026): Sprint 0 concluída
+Origem: estudo `docs/planning/vision/maos-livres-e-prospector.md` (proposta 37). Objetivo: o ORION age sozinho (autonomia v3, missões, cota, Telegram bidirecional, Brave, OutboundGate) e prospecta clientes para a TalkCode das 7h às 11h; negócio em `~/.orion/workspaces/talkcode/`, fora do repo.
+**Sprints:** 1 autonomia (+ rodada real 2) → 2 canal, missões e confiança → {3 web e gate, 4A Radar e planilha} → 4B plataformas → 5 sombra e subida de estágio. A 4A não depende da 3 (caminho mais curto até a primeira reunião).
+**Verificações (VERSION §2.3):** OpenRouter dá 1000 req/dia de free só com 10 créditos comprados (senão 50); 20/min; a missão só liga com teto >= 1000. Extensão do Playwright documentada só para Chrome/Edge (o perfil dedicado com `--executable-path` resolve). API da Freelancer sem confirmação oficial (Sprint 4B). Brave Search sem plano grátis: US$ 5 de crédito/mês (~1000 buscas), cartão obrigatório. Conta de serviço do Google sem cota de Drive: uma planilha do Senhor com aba por semana.
+**Pendente do Senhor:** rodar o comando de `VERSION.md` §2.6 (`/api/v1/key`); criar a chave da Brave Search com limite de gasto de US$ 5; para a 4A, projeto no Google Cloud com conta de serviço, Sheets API e (opcional) Places com teto de cota.
+**Para a Sprint 1:** ler `sprints/sprint-1.md` e ADR-054; ganchos: `bands.py` (`_classified` "comando desconhecido"), `pep.py` (`_decide_auto`, `_escalate`), `engine.py::compose_system` e `max_turns`, `tui/commands/cognitive.py:40`, `run_command.py:47`, `tests/conftest.py`.
 
 ---
 

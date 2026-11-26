@@ -264,3 +264,12 @@ Especificação: `docs/planning/versions/v0.5.0/VERSION.md`. Voz e daemon de voz
 - Emenda da memória (16/11/2026, `79430cf`): evidência ancorada, observações locais, sinais implícitos, pendências proativas, perfil do Senhor, turnos indexados, PT-BR sem modelo, purge, avaliação ao vivo (CA-18 a CA-25).
 - Sprint 1 (16/11/2026): askpass com peer check (sudo-rs validado), chaveiro opt-in (`orion setup sudo`), nuclear por polkit/PAM, escopo do usuário e sensíveis, ledger ligado e endurecido, web aberta com blocklist e `/web`, busca em cadeia, senha mascarada na tela cheia, `/doctor`. 2283 testes, cobertura 94%, lab verde. Pendente: validação manual do Senhor no GNOME.
 - Sprint 0 (16/11/2026): spec, pesquisa (`pesquisa-memoria-e-autonomia.md`, achados M-01..M-12 e G-01..G-10), sprints 0 a 6, ADR-046 a 052 e emendas; `system_patterns.md` §1.2 e §3; ROADMAP. Só documentação.
+
+## v0.5.4 Mãos Livres (versão de emergência, 25/11/2026)
+- [x] **Sprint 0 — Spec e ADRs** (25/11/2026): `VERSION.md`, sprints 0, 1, 2, 3, 4A, 4B e 5; ADR-054 a 061; emendas aos ADR-032, 046 e 048; verificações externas (cota OpenRouter 1000/dia só com 10 créditos, extensão Playwright não documentada no Brave, API Freelancer não confirmada, Brave Search US$ 5/mês, conta de serviço sem cota no Drive). Pendente do Senhor: `GET /api/v1/key` (`VERSION.md` §2.6).
+- [ ] Sprint 1 — Destravar a autonomia (+ rodada real 2)
+- [ ] Sprint 2 — Canal, missões e confiança
+- [ ] Sprint 3 — Mãos na web e o gate
+- [ ] Sprint 4A — Radar e planilha (pode correr antes da 3)
+- [ ] Sprint 4B — Plataformas
+- [ ] Sprint 5 — Sombra e subida de estágio

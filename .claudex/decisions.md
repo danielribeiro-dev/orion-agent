@@ -522,3 +522,70 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
   5. **Segundo plano não insiste:** uma tentativa por candidato, cooldown de 10 min em 429 (compartilhado entre funções), ID inválido marcado `gone`. Cadeia esgotada: o Mordomo adia, o classificador pergunta, o subagent falha explicando o que tentou.
   6. **Falha visível:** marcador na barra de status e seção "Modelos por função" no `/doctor`.
 * **Consequências:** Trocar entre free e pago é uma linha no `settings.json`; IDs aposentados deixam de quebrar funções em silêncio; uma ida de rede diária ao catálogo, sem custo. Modelos free têm qualidade e cota menores: o Mordomo precisa de regras no código (ADR-050 §4 e §8) e, como passo seguinte, de redação determinística de segredos.
+
+### ADR-054: Autonomia v3 — a falha do classificador é decidida pelo modo [v0.5.4]
+* **Status:** Aprovado (25/11/2026, Sprint 0 da v0.5.4).
+* **Contexto:** No `audit.log`, 91 decisões foram pedidas ao Senhor contra 2 tomadas pelo classificador. Comando fora das regras cai em "comando desconhecido" (`bands.py`), o estágio 2 com modelo free quase nunca responde e toda falha vira pergunta: o `auto` age como o `ask`. O `/goal` rebaixa `full`, o modo não persiste, o modelo não sabe cwd, HOME, data nem modo, e `max_turns=20` encerra tarefas longas.
+* **Decisão:**
+  1. Falha ou ausência do estágio 2: em `ask`, pergunta; em `auto`, ação reversível (snapshot do ADR-047 possível) executa com snapshot e `decision_source=fallback:reversible`, e irreversível vira pendência (ou pergunta, se houver humano); em `full`, executa o que não é PRESENÇA, NUCLEAR, EXTERNA ou blocklist.
+  2. O estágio 1 cresce com regras deterministas de desktop e de arquivos dentro do HOME (lista na Sprint 1).
+  3. Bloco `<ambiente>` no system (cwd, HOME, SO, data/hora, modo, sessão gráfica), montado por porta fora do `orion.core`; buscas sem caminho começam no HOME.
+  4. Modo persistente (`/mode`, Shift+Tab) gravado pelo caminho do Senhor; `/goal` nunca rebaixa.
+  5. `max_turns` por origem (interativo 40, loop/cron 60, missão 150) com detector de laço (3 repetições → replanejar; +2 → parar).
+  6. Tools de desktop com faixa: `launch_app`, `open_url`, `screenshot`, `clipboard_read/write`.
+* **Consequências:** o `auto` passa a depender da reversibilidade, não do modelo free. O risco residual é ação reversível indesejada, coberta por `/undo` e auditoria. Nuclear e blocklist não mudam.
+
+### ADR-055: Missões duráveis [v0.5.4]
+* **Status:** Aprovado (25/11/2026).
+* **Contexto:** Um job do scheduler nasce `SUPERVISED`, nega CLASSIFICADA sem humano, não volta a rodar o pendente aprovado e ignora `budget_usd`/`agent`. Prospectar 4 h por dia exige trabalho longo, retomável e sem humano.
+* **Decisão:** `daemon/missions.py`: missão = objetivo + janela + orçamento de requisições + agente + modo + passos com checkpoint em `~/.orion/missions.db`. Começa só dentro da janela, para limpo no fim e relata no Telegram. CLASSIFICADA sem resposta vira pendência e a missão segue; aprovada, o passo volta à fila. Retoma do checkpoint depois de crash ou suspensão se ainda estiver na janela. `Schedule.budget_usd` e `agent` passam a valer. Missão só liga com teto diário de requisições >= 1000 (ADR-056), salvo opt-in explícito.
+* **Consequências:** idle continua zero token (ADR-022): só há chamada dentro da janela agendada. Nuclear agendado continua exigindo step-up local (ADR-032).
+
+### ADR-056: Cota de requisições (`RequestQuota`) [v0.5.4]
+* **Status:** Aprovado (25/11/2026).
+* **Contexto:** O `BudgetGuard` só conta USD; modelos free custam zero e são limitados por requisição: 20/min e, por dia UTC, 1000 com 10 créditos comprados ou 50 sem (verificado em 25/11/2026). Tentativas falhas podem contar. Brave Search (US$ 5 de crédito/mês) e Google Places também têm tetos.
+* **Decisão:** `gateway/quota.py` conta requisições por dia UTC, por origem e por provedor em `~/.orion/quota.db`, com token bucket de 20/min para o OpenRouter free. O teto diário vem do `GET /api/v1/key` (sem registrar a chave). Reservas por origem (interativo 300, missão 600, memória+classificador 100) checadas antes da rede, com `QuotaExhausted` tipado. Brave por mês (padrão 900) e Places por dia. Visível em `/doctor`, `/status` e no relatório da missão.
+* **Consequências:** nenhuma origem de segundo plano consome a cota da conversa do Senhor; a política de modelos (ADR-053) ganha um limitador por volume, não só por custo.
+
+### ADR-057: Telegram bidirecional [v0.5.4]
+* **Status:** Aprovado (25/11/2026). Emenda o ADR-032 e o ADR-016.
+* **Contexto:** O bot só recebe `callback_query`; o Senhor quer falar com o ORION fora do terminal e parar envios na hora.
+* **Decisão:** o daemon aceita `message` só do `chat_id` da allowlist (outro remetente: ignorado e auditado). Texto vira prompt na thread "telegram" da daily com `origin=telegram`. Comandos `/status`, `/pausar`, `/retomar`, `/hoje`. Botões de aprovação seguem; NUCLEAR nunca é aprovado pelo Telegram; PRESENÇA só com `telegram.allow_presence: true` (padrão falso). O conteúdo recebido conta como entrada do Senhor, mas a sessão do Telegram nunca recebe segredos de volta.
+* **Consequências:** o Telegram vira canal de comando: o token do bot é segredo protegido (ADR-042) e a perda do celular é mitigada por `/pausar` local e revogação do token.
+
+### ADR-058: Navegador — Playwright MCP com Brave em perfil dedicado [v0.5.4]
+* **Status:** Aprovado (25/11/2026).
+* **Contexto:** O Senhor usa o Brave. As plataformas exigem login. Usar o perfil pessoal exporia banco e e-mail e dependeria do navegador aberto às 7h. O modo extensão do Playwright MCP é documentado só para Chrome e Edge (verificado em 25/11/2026).
+* **Decisão:** Playwright MCP (versão fixa) com `--executable-path` do Brave e `--user-data-dir ~/.orion/browser/brave-orion`, headed e persistente, desligado por padrão; o Senhor loga uma vez por `orion setup browser`. Leitura e navegação são LIVRE; cliques e digitação são CLASSIFICADA no interativo e EXTERNA (negados) em missão ou sessão contaminada nos domínios do `plataformas.yaml`. Envios reais só por adaptadores deterministas que chamam o OutboundGate. CAPTCHA, 2FA ou alerta anti-bot: parar, screenshot, Telegram; nunca contornar. O modo extensão no Brave fica opcional, sujeito a teste manual na Sprint 3.
+* **Consequências:** custo de tokens baixo (adaptadores em vez de snapshots), quebra de seletor vira alerta e não envio errado; exige tools diferidas (ADR-052) para não inchar o prompt.
+
+### ADR-059: OutboundGate e a faixa EXTERNA [v0.5.4]
+* **Status:** Aprovado (25/11/2026). Emenda o ADR-046.
+* **Contexto:** Proposta ou mensagem a um lead é irreversível e fala em nome da TalkCode. Um LLM free lendo texto de terceiros pode ser induzido a mudar destino, citar preço ou vazar contato.
+* **Decisão:**
+  1. Quinta faixa do PEP, **EXTERNA**: toda mensagem a terceiros. Só a porta `OutboundPort` a atende; qualquer outro caminho (tool genérica, `run_command`, subagent, hook) é negado.
+  2. Validadores deterministas, nesta ordem: template travado por hash do esqueleto e tamanho máximo dos slots; proibições (preço, moeda, contato, link fora da allowlist, placeholder vazio, vazamento de prompt); destino e tipo só do registro estruturado (`prospector.db`), nunca do texto lido (sessão contaminada, ADR-049); deduplicação (1 por projeto e por empresa em 30 dias) e supressão (opt-out); teto por plataforma por dia e mês, ritmo aleatório e horário comercial; estágio `shadow|approve|auto`; interruptor (`/pausar`).
+  3. Configuração do gate é estado protegido (ADR-037): o ORION não sobe tetos nem estágio; recuo de estágio é automático, subida só pelo Senhor.
+  4. Auditoria própria de cada envio.
+* **Consequências:** o LLM escreve, o código decide se sai. Falso positivo (proposta legítima recusada) é preferível a vazamento; o motivo volta ao modelo para corrigir os slots.
+
+### ADR-060: Workspaces de negócio fora do repositório e escopo `org` [v0.5.4]
+* **Status:** Aprovado (25/11/2026).
+* **Contexto:** O prospector é negócio da TalkCode, não produto. O `FactScope.ORG` existe, mas é rebaixado para global.
+* **Decisão:** dados e código de negócio vivem em `~/.orion/workspaces/<org>/` (fonte da verdade em Markdown, `prospector.db`, MCP próprio, skills). O repositório só ganha capacidades genéricas. Fatos ditos no workspace vão para `scope=org`, entrando no core só quando a sessão está nele. Editar `empresa.md` é CLASSIFICADA reversível com snapshot. Credenciais de terceiros (Google, Brave) ficam em `~/.orion/secrets/` ou `~/.orion/.env`, estado protegido.
+* **Consequências:** o repositório segue público sem dados de cliente; o mesmo núcleo serve outras orgs e a persona "Guideon".
+
+### ADR-061: Confiança que aprende e autoextensão [v0.5.4]
+* **Status:** Aprovado (25/11/2026). Emenda o ADR-017 e o ADR-046.
+* **Contexto:** O trust ledger guarda comandos exatos e não aprende com aprovações do Telegram. O Senhor quer um ORION que aprenda o que pode fazer sem perguntar e se estenda sozinho, sem nunca subir a própria permissão.
+* **Decisão:**
+  1. Assinatura por classe (programa + subcomando + forma dos argumentos + escopo) com placar de aprovações e recusas de todos os canais.
+  2. Promoção só por oferta explícita aceita pelo Senhor (N aprovações em >= 2 dias, nenhuma recusa nem `/undo`); visível e revogável em `/trust`.
+  3. Rebaixamento automático por `/undo`, falha com dano ou recusa; decaimento por desuso.
+  4. Teto: até PRESENÇA. NUCLEAR, blocklist, EXTERNA e estado protegido nunca são aprendidos.
+  5. `extension_install` (MCP ou skill) é CLASSIFICADA reversível, passa pela `spawn_policy` e grava com snapshot; com classe confiável e fonte na allowlist, roda sem perguntar.
+* **Consequências:** a fricção cai com o uso sem aprendizado silencioso. O ORION nunca edita o próprio PEP nem o trust ledger por tool.
+
+* **Emenda ao ADR-032 [v0.5.4] (25/11/2026, ADR-057):** o Telegram passa a receber texto do `chat_id` permitido como prompt; a regra de nenhuma aprovação nuclear remota continua.
+* **Emenda ao ADR-046 [v0.5.4] (25/11/2026, ADR-059):** quinta faixa **EXTERNA** (mensagem a terceiros), atendida só pelo OutboundGate; nenhum modo, nem `full`, a executa por outro caminho.
+* **Emenda ao ADR-048 [v0.5.4] (25/11/2026, proposta, fora da v0.5.4):** manutenção do sistema por delegação estreita: com o dono presente uma vez, uma regra polkit libera só `pkcon refresh/update` (PackageKit) para o usuário, além de `flatpak --user` e `fwupd`. Implementação junto do Zelador ocioso. Instalar pacote novo continua PRESENÇA.

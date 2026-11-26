@@ -1,5 +1,6 @@
 # Spec — v0.5.3 Memória Viva e Núcleo Livre
 
+> **Congelada em 25/11/2026** pela v0.5.4 "Mãos Livres" (emergência); Sprints 5 e 6 retomam depois dela, e a rodada real 2 entra na Sprint 1 da v0.5.4.  
 > **Status:** 🟡 Sprints 0 (spec + emenda da memória), 1, 2 e 3 concluídas em 16/11/2026; Sprint 4 concluída em 17/11/2026; Sprints 5 e 6 aguardam o comando de início do Senhor  
 > **Criada em:** 2026-11-16  
 > **Concluída em:** —  
@@ -23,7 +24,7 @@ A rodada real de 09/11/2026 terminou com `facts.db` vazio (R-06), a sessão segu
 
 ### 1.3 O que NÃO é escopo (anti-metas)
 - Voz, wake word, STT/TTS (v0.6.0). Aqui só o lado de memória e sessão que a voz vai usar (daily, `session_branch`).
-- Criação automática de skills a partir da experiência (v0.5.4).
+- Criação automática de skills a partir da experiência (v0.5.5; era v0.5.4 até a versão de emergência de 25/11/2026).
 - Banco de grafo, servidor externo de memória ou embeddings por rede (ADR-040 segue valendo).
 - Memória portável cifrada e multi-dispositivo (v3.0.0); só o formato não pode impedir.
 - Contornar o nuclear por qualquer via (hooks, subagents, agendamentos, regras, modo `full`).
@@ -66,7 +67,7 @@ Até a Sprint 1, o `CLAUDE.md` atual continua valendo.
 
 ### 2.5 Dependências e Relações
 - **Depende de:** v0.5.2 (tela cheia para overlays de senha e linha "aprendi"), v0.5.0 Sprint 7 (daemon, Inbox, notificações).
-- **Desbloqueia:** v0.6.0 (voz usa a daily, o `session_branch` e a presença por voz), v0.5.4 (skills por experiência).
+- **Desbloqueia:** v0.6.0 (voz usa a daily, o `session_branch` e a presença por voz), v0.5.4 Mãos Livres (emergência, 25/11/2026), v0.5.5 (skills por experiência).
 
 ---
 
