@@ -22,6 +22,7 @@ import contextlib
 import dataclasses
 import logging
 import os
+import shlex
 import time
 from collections.abc import Callable
 from typing import Any
@@ -43,8 +44,9 @@ class RunCommandTool(BaseTool):
 
     name = "run_command"
     description = (
-        "Run a shell command and return stdout/stderr and the exit code. "
-        "Requires user approval. Prefer dedicated tools for reading and editing files."
+        "Run a shell command and return stdout/stderr and the exit code. The PEP decides by "
+        "risk band (reversible actions in the Senhor's space run without asking). Prefer dedicated "
+        "tools for reading and editing files, and launch_app/open_url for anything with a window."
     )
     input_schema = {
         "type": "object",
@@ -85,6 +87,13 @@ class RunCommandTool(BaseTool):
         """
         if not command or not command.strip():
             return RuntimeResult.fail("run_command: 'command' parameter is required and must be non-empty.")
+        gui = gui_program(command)
+        if gui is not None and not run_in_background:
+            # ADR-054: app gráfico em foreground morria aos 30 s (rodada real de 20/11).
+            return RuntimeResult.fail(
+                f"run_command: '{gui}' opens a window and would be killed by the timeout. "
+                f"Use launch_app(name='{gui}', args=[...]) instead (or open_url for links/files)."
+            )
         if interactive_orion(command):
             # RR-10: a TUI do ORION dentro de uma tool fica presa até o timeout (rodada de 20/11).
             return RuntimeResult.fail(
@@ -181,6 +190,39 @@ class RunCommandTool(BaseTool):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+#: Programas que abrem janela e não terminam: vão por ``launch_app`` (ADR-054).
+GUI_PROGRAMS = frozenset(
+    {
+        "code", "codium", "nautilus", "firefox", "brave", "brave-browser", "google-chrome",
+        "chromium", "chromium-browser", "gedit", "gnome-text-editor", "gnome-calculator",
+        "gnome-terminal", "ptyxis", "kgx", "evince", "eog", "loupe", "totem", "vlc", "libreoffice",
+        "gimp", "inkscape", "thunderbird", "obsidian", "spotify", "discord", "slack", "telegram-desktop",
+        "nemo", "dolphin", "kate", "gnome-system-monitor", "gnome-control-center", "gnome-disks",
+    }
+)
+
+
+def gui_program(command: str) -> str | None:
+    """Programa gráfico conhecido chamado como comando simples (sem ``&``, pipe ou ``--help``)."""
+    text = command.strip()
+    if not text or any(op in text for op in ("|", ";", "&&", "||")) or text.endswith("&"):
+        return None
+    try:
+        argv = shlex.split(text)
+    except ValueError:
+        return None
+    while argv and ("=" in argv[0] and not argv[0].startswith("-")):
+        argv.pop(0)
+    if not argv:
+        return None
+    program = os.path.basename(argv[0])
+    if program not in GUI_PROGRAMS:
+        return None
+    if any(a in ("--help", "-h", "--version", "-v", "--list-extensions", "--status") for a in argv[1:]):
+        return None
+    return program
+
 
 
 async def _communicate(

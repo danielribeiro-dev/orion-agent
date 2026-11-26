@@ -30,6 +30,8 @@ SENSITIVE_HOME = (
     ".bash_logout", ".xprofile", ".xinitrc", ".pam_environment", ".netrc", ".pgpass",
     ".config/git/credentials", ".git-credentials", ".docker/config.json", ".kube/config",
     ".aws/credentials",
+    # ADR-054: ``launch_app`` roda entradas ``.desktop`` como Livre; gravar uma é Presença.
+    ".local/share/applications", ".local/share/flatpak/exports",
 )
 #: Dentro dos sensíveis, os que guardam chaves: escrever ou apagar é Nuclear, não Presença.
 KEY_HOME = (".ssh", ".gnupg", ".local/share/keyrings")

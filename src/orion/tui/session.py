@@ -36,7 +36,7 @@ from orion.agents.refs import resolve_ref
 from orion.agents.runner import AgentRunner, ParentHandle, RunnerDeps, TaskRequest
 from orion.agents.tasks import SqliteTaskStore, TaskManager
 from orion.agents.worktree import GitWorktreeWorkspace
-from orion.core.engine import ModelTurn, ReActEngine, compose_system
+from orion.core.engine import ModelTurn, ReActEngine, compose_system, max_turns_for
 from orion.core.errors import PromptInjectionSuspected, TurnBudgetExceeded
 from orion.core.event_bus import EventBus
 from orion.core.events import (
@@ -101,7 +101,9 @@ from orion.memory.steward import STEWARD_ORIGIN, StewardModel
 from orion.memory.timeline import TimelineManager
 from orion.plugins import discover_plugins
 from orion.runtime.local_provider import LocalRuntimeProvider
+from orion.runtime.session_env import SessionEnvironment
 from orion.runtime.tools.ask_user import AskUserTool
+from orion.runtime.tools.desktop import desktop_tools
 from orion.runtime.tools.plan_mode import EnterPlanModeTool, ExitPlanModeTool, PresenceSteps
 from orion.runtime.tools.read_file import IMAGE_TYPES, MAX_IMAGE_BYTES, encode_image
 from orion.runtime.tools.sessions import SessionBranchTool, SessionSwitchTool
@@ -284,7 +286,7 @@ class AgentSession:
         home: Path | None = None,
         provider_factory: ProviderFactory | None = None,
         ask_pep: PepAsker | None = None,
-        max_turns: int = 20,
+        max_turns: int | None = None,
         recall: AutoRecall | None = None,
         sink: SessionSink | None = None,
         origin: Origin = "user",
@@ -319,7 +321,8 @@ class AgentSession:
             extra_layers=[p.settings_layer() for p in self.plugins],
         )
         self.custom_commands = self._load_custom_commands()
-        self.max_turns = max_turns
+        # ADR-054: teto por origem (interativo 40, loop/cron 60, missão 150), ``agents.max_turns``.
+        self.max_turns = max_turns or max_turns_for(origin, self.settings.effective.agents.max_turns)
         self._provider_factory = provider_factory or self._default_provider
         self._ask_pep = ask_pep
 
@@ -411,6 +414,12 @@ class AgentSession:
         self._setup_agents()
         self.runtime = self._build_runtime(scope)
         self.runtime.set_hooks(self.hooks)
+        # ADR-054: o modelo sabe onde está (cwd, HOME, SO, sessão gráfica, data, modo).
+        self.environment = SessionEnvironment(
+            cwd=self.workspace,
+            mode=lambda: self.mode.value,
+            tools=lambda: [spec.name for spec in self.runtime.tool_specs()],
+        )
         self.askpass = AskpassBroker(prompter=self._ask_secret, store=self._sudo_store())
         self.runtime.set_askpass(self.askpass)
         self.pep.nuclear_gate.set_prompter(self._ask_secret)
@@ -781,6 +790,7 @@ class AgentSession:
             TaskStopTool(self.tasks),
             SendMessageTool(self.tasks),
             *self._daemon_tools(),
+            *desktop_tools(self.home, vision=self._model_has_vision),
         ]
         return LocalRuntimeProvider(
             shells=self.shells,
@@ -792,6 +802,13 @@ class AgentSession:
             skills_engine=self.skills,
             extra_tools=extra,
         )
+
+    def _model_has_vision(self) -> bool:
+        """Só modelos Anthropic recebem imagem hoje (o caminho OpenAI/OpenRouter não leva)."""
+        try:
+            return self._resolve_model()[0].provider == ProviderName.ANTHROPIC
+        except Exception:  # noqa: BLE001 - sem modelo resolvido, sem imagem
+            return False
 
     def _daemon_tools(self) -> list[Any]:
         """Daemon, agenda e presença (Sprint 7). Nunca entregues a subagents."""
@@ -956,7 +973,12 @@ class AgentSession:
         configure = getattr(tool, "configure", None)
         if callable(configure):
             web = self.settings.effective.web
-            configure(searxng_url=web.searxng_url, order=web.search_order, home=self.home)
+            configure(
+                searxng_url=web.searxng_url,
+                order=web.search_order,
+                home=self.home,
+                brave_monthly_cap=web.brave_monthly_cap,
+            )
 
     def reload_settings(self) -> LoadedSettings:
         """Relê as camadas (após confiar no projeto ou editar arquivos)."""
@@ -990,9 +1012,21 @@ class AgentSession:
         self.status_bar.agent_mode = mode.value
         self.status_bar.pep_level = level
 
+    def persist_mode(self, mode: AgentMode) -> None:
+        """Escolha do Senhor (``/mode``, Shift+Tab, ``/config``): aplica e grava (ADR-054).
+
+        Só o caminho do Senhor grava; tools (``enter_plan_mode``) e ``/goal`` usam
+        :meth:`set_mode`, que vale só para esta sessão.
+        """
+        self.set_mode(mode)
+        try:
+            save_user_settings(self.home, {"mode": mode.value})
+        except OSError as exc:
+            logger.warning("AgentSession: modo não gravado: %s", exc)
+
     def cycle_mode(self) -> None:
-        """Shift+Tab: plan → ask → auto → full."""
-        self.set_mode(MODE_CYCLE[(MODE_CYCLE.index(self.mode) + 1) % len(MODE_CYCLE)])
+        """Shift+Tab: plan → ask → auto → full (grava a escolha)."""
+        self.persist_mode(MODE_CYCLE[(MODE_CYCLE.index(self.mode) + 1) % len(MODE_CYCLE)])
 
     def cycle_effort(self) -> None:
         """Alt+T: HIGH → MEDIUM → LOW → OFF."""
@@ -1776,6 +1810,7 @@ class AgentSession:
             project_context=self.project_context,
             prepare_messages=self.autocompact,
             on_message=self._on_engine_message,
+            environment=self.environment,
         )
         self.status_bar.is_busy = True
         await self._log_timeline("user", "user", text)

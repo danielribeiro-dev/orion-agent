@@ -93,17 +93,20 @@ def build_chain(
     searxng_url: str | None = None,
     order: Sequence[str] = DEFAULT_ORDER,
     transport: object | None = None,
+    counter: object | None = None,
 ) -> SearchChain:
     """Cadeia padrão a partir da configuração (provedores sem configuração ficam de fora)."""
     from orion.runtime.search.providers import (
         BraveSearch,
         DdgsSearch,
         DuckDuckGoHtmlSearch,
+        MonthlyCounter,
         SearxngSearch,
     )
 
+    brave_counter = counter if isinstance(counter, MonthlyCounter) else None
     available: dict[str, SearchProvider] = {
-        "brave": BraveSearch(brave_key, transport=transport),
+        "brave": BraveSearch(brave_key, transport=transport, counter=brave_counter),
         "ddgs": DdgsSearch(),
         "searxng": SearxngSearch(searxng_url, transport=transport),
         "duckduckgo": DuckDuckGoHtmlSearch(transport=transport),

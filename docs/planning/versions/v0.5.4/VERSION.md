@@ -1,6 +1,6 @@
 # Spec — v0.5.4 Mãos Livres
 
-> **Status:** 🟡 Sprint 0 (spec e ADRs) concluída em 25/11/2026; Sprints 1 a 5 aguardam o comando de início do Senhor  
+> **Status:** 🟡 Sprint 0 concluída em 25/11/2026; Sprint 1 implementada em 26/11/2026 (rodada real 2 pendente); Sprints 2 a 5 aguardam o comando de início do Senhor  
 > **Criada em:** 2026-11-25  
 > **Concluída em:** —  
 > **Autor(es):** Daniel Dev & Claude (Pair Programming)  
@@ -105,7 +105,7 @@ Esperado: `is_free_tier: false` (comprou >= 10 créditos) e o teto diário de fr
 | Sprint | Nome | Objetivo | Documento | Status |
 | :--- | :--- | :--- | :--- | :--- |
 | **Sprint 0** | Spec e ADRs | Verificações, VERSION, sprints, ADR-054 a 061 e emendas | [`sprint-0.md`](sprints/sprint-0.md) | ✅ |
-| **Sprint 1** | Destravar a autonomia | Contexto de ambiente, falha do classificador por modo, `/mode`, `launch_app`/`open_url`/`screenshot`/`clipboard`, turnos por origem e detector de laço, `web_search` Brave, `audit.log` isolado; rodada real 2 | [`sprint-1.md`](sprints/sprint-1.md) | 📋 |
+| **Sprint 1** | Destravar a autonomia | Contexto de ambiente, falha do classificador por modo, `/mode`, `launch_app`/`open_url`/`screenshot`/`clipboard`, turnos por origem e detector de laço, `web_search` Brave, `audit.log` isolado; rodada real 2 | [`sprint-1.md`](sprints/sprint-1.md) | ✅ (26/11; rodada real 2 pendente) |
 | **Sprint 2** | Canal, missões e confiança | Telegram de entrada, `RequestQuota`, mission runner, relatório de janela, confiança que aprende, ambiente gráfico no systemd | [`sprint-2.md`](sprints/sprint-2.md) | 📋 |
 | **Sprint 3** | Mãos na web e o gate | Playwright MCP + Brave dedicado, faixa EXTERNA, `governance/outbound.py`, tools diferidas, autoextensão | [`sprint-3.md`](sprints/sprint-3.md) | 📋 |
 | **Sprint 4A** | Radar e planilha | Workspace TalkCode, MCP `prospector` (radar, enriquecimento, score, planilha), missão diária em sombra | [`sprint-4a.md`](sprints/sprint-4a.md) | 📋 |
@@ -148,13 +148,13 @@ tests/conftest.py                           [mod]   HOME isolado autouse (audit.
 
 | ID | Cenário | Comportamento Esperado | Como Validar | Status |
 |:---|:---|:---|:---|:---|
-| CA-01 | Sabe onde está | "Ache o arquivo notas-reuniao.md" sem caminho acha em `~` | lab (provider roteirizado) | 📋 |
-| CA-02 | `auto` age | Em `auto`, com o estágio 2 fora, `mkdir ~/x` e `cp` dentro do HOME rodam sem pergunta; `rm` coberto por snapshot roda e o `/undo` desfaz; irreversível vira pendência | `tests/unit/test_pep_*` | 📋 |
-| CA-03 | Modo persiste | Shift+Tab e `/mode full` sobrevivem a reinício; `/goal` mantém `full` | unit + lab | 📋 |
-| CA-04 | Abre app e printa | `launch_app gnome-calculator` volta em < 2 s e o app continua vivo; `screenshot` gera PNG lido como imagem | unit + manual no GNOME | 📋 |
-| CA-05 | Laço detectado | A mesma tool com os mesmos argumentos 3 vezes leva a replanejar; na 2ª vez, para com relatório | `tests/unit/test_engine_loop.py` | 📋 |
-| CA-06 | `audit.log` real intocado | A suíte inteira não muda o `mtime` de `~/.orion/audit.log` do Senhor | teste de guarda | 📋 |
-| CA-07 | Busca | `web_search` usa Brave com chave; sem chave ou sem crédito, cai no `ddgs` e diz qual usou | unit com HTTP falso | 📋 |
+| CA-01 | Sabe onde está | "Ache o arquivo notas-reuniao.md" sem caminho acha em `~` | lab (provider roteirizado) | ✅ |
+| CA-02 | `auto` age | Em `auto`, com o estágio 2 fora, `mkdir ~/x` e `cp` dentro do HOME rodam sem pergunta; `rm` coberto por snapshot roda e o `/undo` desfaz; irreversível vira pendência | `tests/unit/test_pep_*` | ✅ |
+| CA-03 | Modo persiste | Shift+Tab e `/mode full` sobrevivem a reinício; `/goal` mantém `full` | unit + lab | ✅ |
+| CA-04 | Abre app e printa | `launch_app gnome-calculator` volta em < 2 s e o app continua vivo; `screenshot` gera PNG lido como imagem | unit + manual no GNOME | 🟡 unit e lab; manual no GNOME pendente |
+| CA-05 | Laço detectado | A mesma tool com os mesmos argumentos 3 vezes leva a replanejar; na 2ª vez, para com relatório | `tests/unit/test_engine_loop.py` | ✅ |
+| CA-06 | `audit.log` real intocado | A suíte inteira não muda o `mtime` de `~/.orion/audit.log` do Senhor | teste de guarda | ✅ |
+| CA-07 | Busca | `web_search` usa Brave com chave; sem chave ou sem crédito, cai no `ddgs` e diz qual usou | unit com HTTP falso | ✅ |
 | CA-08 | Telegram de entrada | Texto do `chat_id` permitido vira prompt na thread "telegram"; outro `chat_id` é ignorado e auditado; nuclear nunca aprovado pelo Telegram | unit com bot falso | 📋 |
 | CA-09 | Cota | Requisição além da reserva da origem é recusada antes da rede; 21ª no minuto espera; o contador sobrevive a reinício e vira no dia UTC | `tests/unit/test_quota.py` | 📋 |
 | CA-10 | Missão sem humano | Missão roteirizada de 60 passos em `auto` termina sem pergunta; CLASSIFICADA sem resposta vira pendente e a missão segue; aprovada depois, volta a rodar | lab | 📋 |

@@ -1,12 +1,17 @@
 # O.R.I.O.N — Active Context (Memória de Sessão de Desenvolvimento)
 
-> **Data de Atualização:** 25/11/2026 (v0.5.4 Sprint 0 concluída)  
-> **Status Atual:** **v0.5.4 "Mãos Livres" (emergência)** — Sprint 0 (spec e ADR-054 a 061) concluída em 25/11/2026. v0.5.3 congelada depois da Sprint 4.1 (Sprints 5 e 6 retomam depois). 2697 testes, cobertura 92,87%, lab 34 cenários.  
-> **Fase Ativa:** v0.5.4 — próximo: comando "iniciar Sprint 1 da v0.5.4" em sessão própria. Spec em `docs/planning/versions/v0.5.4/`.  
-> **Branch Ativo:** `feat/v0.5.3-memoria-viva` (a Sprint 1 cria `feat/v0.5.4-maos-livres` a partir dela). Sem tag até a versão fechar.  
+> **Data de Atualização:** 26/11/2026 (v0.5.4 Sprint 1 implementada)  
+> **Status Atual:** **v0.5.4 "Mãos Livres" (emergência)** — Sprint 1 (autonomia) implementada em 26/11/2026; falta o Senhor rodar o manual no GNOME e a rodada real 2 (com a Fase D nova). 2783 testes, cobertura 93% (duas passadas), lab 37 cenários.  
+> **Fase Ativa:** v0.5.4 — próximo: o Senhor roda `docs/planning/versions/v0.5.3/rodada-real-2.md` (Fases A a D); depois o comando "iniciar Sprint 2 da v0.5.4" em sessão própria.  
+> **Branch Ativo:** `feat/v0.5.4-maos-livres` (criada de `feat/v0.5.3-memoria-viva`, sem push). Sem tag até a versão fechar.  
 > **Regra Suprema:** Nenhuma linha de código em `src/` é escrita sem o comando explícito de início da Sprint correspondente (Doc-First).
 
 ---
+
+## v0.5.4 Sprint 1 (26/11/2026): implementada
+Registro e desvios em `docs/planning/versions/v0.5.4/sprints/sprint-1.md`. Entregue: `<ambiente>` (porta no core, `runtime/session_env.py`), buscas sem caminho a partir do HOME (`runtime/tools/walk.py`), falha do classificador por modo (`failed`, `is_reversible`, `fallback:reversible`, Inbox sem humano), `full` não executa Presença (emenda do ADR-046), `/mode` persistente na chave `mode`, `/goal` sem rebaixar, tools de desktop (`runtime/tools/desktop.py`, `governance/desktop_entries.py`), `max_turns` por origem, detector de laço e `TurnCheckpoint`, Brave com teto mensal, HOME isolado nos testes com guarda do `audit.log`.
+**Ganchos para a Sprint 2:** `ReActEngine(on_checkpoint=...)` e `engine.checkpoint` (missão retoma), `max_turns_for("mission")` = 150, `MonthlyCounter` (vira parte da `RequestQuota`), `PolicyEnforcementPoint.set_deferral` já recebe a CLASSIFICADA irreversível sem humano, `Origin` ainda sem `"mission"`/`"telegram"` (acrescentar na Sprint 2).
+**Pegadinhas:** `runtime/environment.py` é o `EnvironmentMonitor` antigo (não confundir com `session_env.py`); só modelos Anthropic recebem imagem (o `screenshot` avisa); gravar em `~/.local/share/applications` agora é Presença; a cobertura da suíte inteira ainda trava no harness de tela cheia (`test_screen_app.py` e `test_sprint1_freedom_ui.py::test_fullscreen_secret...`): medir em duas passadas.
 
 ## v0.5.4 Mãos Livres (25/11/2026): Sprint 0 concluída
 Origem: estudo `docs/planning/vision/maos-livres-e-prospector.md` (proposta 37). Objetivo: o ORION age sozinho (autonomia v3, missões, cota, Telegram bidirecional, Brave, OutboundGate) e prospecta clientes para a TalkCode das 7h às 11h; negócio em `~/.orion/workspaces/talkcode/`, fora do repo.

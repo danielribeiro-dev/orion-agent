@@ -254,12 +254,13 @@ class TestUserSpace:
         # Chaves: Nuclear em qualquer modo (o desafio do SO está bloqueado nos testes).
         with pytest.raises(ActionDenied, match="Nuclear"):
             await pep.evaluate(act("write_file", path=str(tmp_path / ".ssh" / "authorized_keys"), content="k"))
-        # rc do shell: Presença; ``full`` a trata como Classificada e aprova.
+        # rc do shell: Presença. ADR-054 (emenda o item 4 do ADR-046): nem ``full`` executa
+        # Presença sozinho; pergunta ao Senhor (ou vira pendência sem humano).
         assert await pep.evaluate(act("write_file", path=str(tmp_path / ".bashrc"), content="x"))
-        assert asker.asked == []
+        assert asker.asked == [str(tmp_path / ".bashrc")]
         pep.set_mode(AutonomyMode.WORKSPACE_AUTO)
         assert await pep.evaluate(act("write_file", path=str(tmp_path / ".bashrc"), content="y"))
-        assert asker.asked == [str(tmp_path / ".bashrc")]
+        assert asker.asked == [str(tmp_path / ".bashrc")] * 2
         pep.set_interactive(False)
         with pytest.raises(ActionDenied, match="no human"):
             await pep.evaluate(act("write_file", path=str(tmp_path / ".bashrc"), content="x"))

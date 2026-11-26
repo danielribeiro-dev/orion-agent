@@ -5,6 +5,10 @@ Provides async utilities, config mocks and CLI test runner.
 
 from __future__ import annotations
 
+import os
+from collections.abc import Iterator
+from pathlib import Path
+
 import pytest
 from typer.testing import CliRunner
 
@@ -17,6 +21,63 @@ from orion.config import (
     ProviderName,
     RoutingMode,
 )
+
+# ---------------------------------------------------------------------------
+# HOME isolado (v0.5.4 Sprint 1, CA-06)
+# ---------------------------------------------------------------------------
+
+#: HOME real do Senhor, lido antes de qualquer fixture trocar a variável.
+_REAL_HOME = Path(os.path.expanduser("~"))
+_REAL_AUDIT = _REAL_HOME / ".orion" / "audit.log"
+_XDG_DIRS = {
+    "XDG_CONFIG_HOME": ".config",
+    "XDG_DATA_HOME": ".local/share",
+    "XDG_CACHE_HOME": ".cache",
+    "XDG_STATE_HOME": ".local/state",
+}
+
+
+def _audit_mtime() -> float | None:
+    try:
+        return _REAL_AUDIT.stat().st_mtime
+    except OSError:
+        return None
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    session.config.stash[_AUDIT_KEY] = _audit_mtime()
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """CA-06: a suíte nunca toca o ``~/.orion/audit.log`` real do Senhor."""
+    before = session.config.stash.get(_AUDIT_KEY, None)
+    after = _audit_mtime()
+    if before != after:
+        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        message = f"CA-06: a suíte alterou o audit.log real ({_REAL_AUDIT}): mtime {before} -> {after}"
+        if reporter is not None:
+            reporter.write_line(message, red=True, bold=True)
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+_AUDIT_KEY = pytest.StashKey[float | None]()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """Todo teste roda com ``HOME`` e ``XDG_*`` num diretório temporário (nunca o ``~/.orion`` real).
+
+    ``XDG_RUNTIME_DIR`` fica: sockets Unix têm limite de 107 bytes no caminho. ``DISPLAY`` e
+    ``WAYLAND_DISPLAY`` somem: nenhum teste abre janela, captura a tela ou usa o clipboard real.
+    """
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    for var, rel in _XDG_DIRS.items():
+        monkeypatch.setenv(var, str(home / rel))
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    yield home
+
 
 # ---------------------------------------------------------------------------
 # CLI Runner

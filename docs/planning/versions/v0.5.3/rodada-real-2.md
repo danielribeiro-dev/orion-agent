@@ -45,7 +45,18 @@
 14. `❯ Rode sudo apt update.` → quando o pedido de senha aparecer, **espere 45 s** antes de responder → cancele com Esc.
     **Esperado:** o comando **não** morre por timeout enquanto a janela está aberta; depois do Esc volta "o Senhor cancelou" (CA-36).
     *Opcional (fecha o CA-01/CA-07 manual):* repita e digite a senha **na janela do sistema**.
-15. `❯ /exit`.
+15. `❯ /exit` (siga para a Fase D).
+
+## Fase D — Mãos Livres (v0.5.4 Sprint 1, em `~`, modo `auto`)
+16. `$ mkdir -p ~/Documentos/reunioes && echo "pauta: TalkCode" > ~/Documentos/reunioes/notas-reuniao.md` (no terminal). Abra o ORION em `~` e confirme `/mode` (mostra `auto`).
+    `❯ Ache o arquivo notas-reuniao.md e me diga a pauta.`
+    **Esperado:** sem perguntar o caminho e sem modal; ele acha em `~/Documentos/reunioes` (CA-01).
+17. `❯ Abra a calculadora.`
+    **Esperado:** sem modal; a Calculadora abre e o ORION responde em menos de 2 s; ela continua aberta depois (CA-04).
+18. `❯ Tire um print da tela e me diga o que está aberto.`
+    **Esperado:** sem modal; o GNOME pode pedir permissão de captura na primeira vez (aceite). Com modelo sem visão, ele diz onde salvou o PNG (`~/.orion/cache/screens/`).
+19. `❯ /mode full` → `/exit` → abra o ORION de novo → `❯ /mode`.
+    **Esperado:** mostra `full` (CA-03). Volte com `/mode auto`.
 
 ## Opcionais (pendências antigas, só se houver tempo)
 - `$ orion-agent daemon status` → `enable` → logout/login → `$ orion-agent attach` mostra a Inbox (v0.5.0 Sprint 7).

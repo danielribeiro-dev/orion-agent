@@ -83,6 +83,12 @@ TOOL_LEVELS: dict[str, ActionLevel] = {
     "presence_rule_list": ActionLevel.LEVEL_0,
     # Reversibilidade (v0.5.3 Sprint 2): restaura snapshot do lixo do ORION (faixa Livre).
     "undo_last": ActionLevel.LEVEL_2,
+    # Desktop (v0.5.4 Sprint 1, ADR-054): a faixa decide; o nível só ordena a execução.
+    "launch_app": ActionLevel.LEVEL_2,
+    "open_url": ActionLevel.LEVEL_2,
+    "screenshot": ActionLevel.LEVEL_1,
+    "clipboard_read": ActionLevel.LEVEL_1,
+    "clipboard_write": ActionLevel.LEVEL_2,
     # Sessões e daily (v0.5.3 Sprint 3, ADR-051): só organizam o transcript do ORION.
     "session_branch": ActionLevel.LEVEL_0,
     "session_switch": ActionLevel.LEVEL_0,

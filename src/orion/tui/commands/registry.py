@@ -12,7 +12,7 @@ from collections.abc import Iterable
 
 from orion.tui.commands.base import BaseSlashCommand, CommandContext, CommandResult
 
-_MODULES = ("cognitive", "memory", "context", "operation", "mcp", "session", "resume", "extend", "agents", "daemon")
+_MODULES = ("cognitive", "memory", "context", "operation", "mcp", "session", "resume", "extend", "agents", "daemon", "mode")
 
 
 def _concrete_subclasses(root: type[BaseSlashCommand]) -> list[type[BaseSlashCommand]]:

@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 
 from orion.runtime.provider import RuntimeResult
 from orion.runtime.search import DEFAULT_ORDER, SearchChain, SearchResult, build_chain
-from orion.runtime.search.providers import parse_ddg_html
+from orion.runtime.search.providers import DEFAULT_BRAVE_MONTHLY_CAP, parse_ddg_html
 from orion.runtime.tools.base import BaseTool
 from orion.runtime.tools.web_policy import label, load_blocklist
 
@@ -66,6 +66,7 @@ class WebSearchTool(BaseTool):
         self._env_reader = env_reader
         self._searxng_url: str | None = None
         self._order: tuple[str, ...] = DEFAULT_ORDER
+        self._brave_cap = DEFAULT_BRAVE_MONTHLY_CAP
 
     def configure(
         self,
@@ -73,9 +74,12 @@ class WebSearchTool(BaseTool):
         searxng_url: str | None = None,
         order: list[str] | tuple[str, ...] | None = None,
         home: Path | None = None,
+        brave_monthly_cap: int | None = None,
     ) -> None:
         """Aplica ``settings.web`` (chamado pela sessão ao carregar/recarregar settings)."""
         self._searxng_url = searxng_url
+        if brave_monthly_cap is not None:
+            self._brave_cap = brave_monthly_cap
         self._order = tuple(order) if order else DEFAULT_ORDER
         if home is not None:
             self._home = home
@@ -93,11 +97,14 @@ class WebSearchTool(BaseTool):
     def _current_chain(self) -> SearchChain:
         if self._chain is not None:
             return self._chain
+        from orion.runtime.search.providers import MonthlyCounter
+
         return build_chain(
             brave_key=self._brave_key(),
             searxng_url=self._searxng_url,
             order=self._order,
             transport=self._transport,
+            counter=MonthlyCounter(self._home or Path.home() / ".orion", cap=self._brave_cap),
         )
 
     async def run(

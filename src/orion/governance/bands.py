@@ -97,12 +97,34 @@ class BandVerdict:
     sudo: bool = False
     #: Classificada que as regras determinísticas já aprovam (reversível no escopo).
     stage1_allow: bool = False
+    #: Desfazível sem snapshot de arquivo (ex.: ``flatpak --user update`` volta de versão).
+    #: Use :func:`is_reversible` para a decisão completa (ADR-054).
+    reversible: bool = False
 
     def raised(self, band: Band, reason: str, rule: str) -> BandVerdict:
         """Este veredito com a faixa elevada a *band* (nunca rebaixa)."""
         if band <= self.band:
             return self
         return replace(self, band=band, reason=reason, rule=rule, stage1_allow=False)
+
+
+def _segment_reversible(verdict: BandVerdict) -> bool:
+    """Um segmento é desfazível: Livre, aprovado pelo estágio 1, com snapshot ou por versão."""
+    if verdict.sudo or verdict.outbound_hosts or verdict.unresolved or verdict.blocked:
+        return False
+    return verdict.band == Band.LIVRE or verdict.stage1_allow or verdict.reversible or bool(verdict.ops)
+
+
+def is_reversible(verdict: BandVerdict) -> bool:
+    """A ação pode ser desfeita pelo ORION (snapshot do ADR-047 ou volta de versão)?
+
+    Base da decisão do modo ``auto`` quando o estágio 2 do classificador falha (ADR-054):
+    reversível executa com snapshot; o resto pergunta ou vira pendência. Ops destrutivas só
+    contam quando o PEP conseguir montar o plano de snapshot (ele confere isso à parte).
+    """
+    if verdict.band >= Band.PRESENCA:
+        return False
+    return _segment_reversible(verdict)
 
 
 def _merge(verdicts: Iterable[BandVerdict]) -> BandVerdict:
@@ -121,6 +143,7 @@ def _merge(verdicts: Iterable[BandVerdict]) -> BandVerdict:
         sudo=any(v.sudo for v in items),
         stage1_allow=all(v.stage1_allow or v.band == Band.LIVRE for v in items)
         and worst.band <= Band.CLASSIFICADA,
+        reversible=all(_segment_reversible(v) for v in items),
     )
 
 
@@ -167,6 +190,12 @@ TOOL_BANDS: dict[str, Band] = {
     "notebook_edit": Band.LIVRE,
     # Comando: decidido segmento a segmento (``classify_command``).
     "run_command": Band.CLASSIFICADA,
+    # Desktop (ADR-054): o veredito vem dos parâmetros (``_desktop_tool_verdict``).
+    "launch_app": Band.LIVRE,
+    "open_url": Band.LIVRE,
+    "screenshot": Band.LIVRE,
+    "clipboard_read": Band.LIVRE,
+    "clipboard_write": Band.CLASSIFICADA,
     # Fato CONFIRMED só o Senhor promove (ADR-027).
     "record_decision": Band.PRESENCA,
     # Trabalho sem humano e como o ORION alcança o Senhor.
@@ -183,6 +212,7 @@ _READ_ONLY_TOOLS = frozenset(
         "recall", "use_skill", "web_fetch", "web_search", "task_list", "task_get",
         "schedule_list", "presence_rule_list", "todo_write", "ask_user", "enter_plan_mode",
         "exit_plan_mode", "task", "task_create", "send_message", "session_branch", "session_switch",
+        "screenshot", "clipboard_read",
     }
 )
 WRITE_TOOLS = frozenset({"write_file", "edit_file", "notebook_edit"})
@@ -558,6 +588,13 @@ _SECRET_HINTS = re.compile(
 )
 _ORION_SECRET = re.compile(r"\.orion/(\.env|secrets\b|anthropic_api_key|openrouter_api_key)")
 
+#: Desktop (ADR-054): abrir, printar, área de transferência, notificar. Não apagam nada.
+_DESKTOP_PROGRAMS = frozenset(
+    {"xdg-open", "gio", "gtk-launch", "gnome-screenshot", "wl-copy", "wl-paste", "xclip", "xsel", "notify-send"}
+)
+#: Pastas de scripts do Senhor: código dele, decisão do classificador (nunca Livre).
+_USER_SCRIPT_DIRS = ("bin", ".local/bin", "scripts")
+
 _INTERPRETERS = frozenset({"python", "python3", "node", "deno", "bun", "bash", "sh", "zsh", "dash", "fish", "perl", "ruby", "php", "lua"})
 _SAFE_PY_MODULES = frozenset({"pytest", "mypy", "ruff", "pyright", "pip"})
 
@@ -618,6 +655,8 @@ def classify_action(tool: str, params: dict[str, object], ctx: BandContext) -> B
             return BandVerdict(Band.CLASSIFICADA, f"leitura de chave/credencial: {raw}", "read:credential", mutates=False)
     if tool == "web_fetch":
         return _web_fetch_verdict(str(params.get("url", "") or ""), ctx)
+    if tool in ("launch_app", "open_url"):
+        return _desktop_tool_verdict(tool, params, ctx)
     mutates = tool not in _READ_ONLY_TOOLS
     if base == Band.LIVRE:
         return BandVerdict(Band.LIVRE, f"{tool}: sem efeito destrutivo", f"tool:{tool}", mutates=mutates)
@@ -639,6 +678,31 @@ def _write_verdict(path: str, ctx: BandContext) -> BandVerdict:
         Zone.SCOPE: "escrita reversível no espaço do usuário",
     }
     return BandVerdict(band, f"{reasons[zone]}: {path}", rule, blocked=blocked, mutates=True)
+
+
+def _desktop_tool_verdict(tool: str, params: dict[str, object], ctx: BandContext) -> BandVerdict:
+    """``launch_app``: Livre para app instalado, Classificada para binário solto (ADR-054).
+
+    ``open_url``: http(s) segue a política da web (exfiltração em sessão contaminada sobe para
+    Presença); ``file://`` só dentro do espaço do Senhor.
+    """
+    if tool == "open_url":
+        url = str(params.get("url", "") or "")
+        if url.startswith("file://"):
+            target = url.removeprefix("file://")
+            zone = ctx.zone(target)
+            if zone == Zone.SCOPE:
+                return _livre("abre arquivo do Senhor no app padrão", "desktop:open_file")
+            return _classified(f"abre arquivo fora do espaço do Senhor: {target}", "desktop:open_file_outside", mutates=False)
+        if re.match(r"https?://", url):
+            return _web_fetch_verdict(url, ctx)
+        return _classified(f"esquema não suportado: {url[:40]}", "desktop:open_url_scheme", mutates=False)
+    from orion.governance.desktop_entries import find_desktop_entry
+
+    name = str(params.get("desktop_id", "") or params.get("name", "") or "")
+    if find_desktop_entry(name) is not None:
+        return _livre(f"abre app instalado: {name}", "desktop:launch_app", mutates=True)
+    return _classified(f"executa binário solto: {name or '?'}", "desktop:launch_binary")
 
 
 def _host(url: str) -> str:
@@ -766,6 +830,8 @@ def _program_verdict(argv: list[str], ctx: BandContext, *, piped_in: bool) -> Ba
     handler = _HANDLERS.get(program)
     if handler is not None:
         return handler(program, args, ctx, piped_in)
+    if program in _DESKTOP_PROGRAMS:
+        return _desktop_verdict(program, args, ctx)
     if program in _READ_PROGRAMS:
         risky = _read_program_risk(program, args, ctx)
         if risky is not None:
@@ -792,7 +858,46 @@ def _program_verdict(argv: list[str], ctx: BandContext, *, piped_in: bool) -> Ba
         return _classified("comando do ORION", "orion")
     if program in _GENERIC_CLASSIFIED:
         return _generic_verdict(program, args, ctx)
+    script = _user_script(argv[0], ctx)
+    if script is not None:
+        return _classified(f"script do Senhor: {script}", "user_script")
     return _classified(f"comando desconhecido: {program}", "unknown")
+
+
+def _user_script(raw: str, ctx: BandContext) -> str | None:
+    """Caminho do script quando *raw* aponta para ``~/bin``, ``~/.local/bin`` ou ``~/scripts``."""
+    if "/" not in raw:
+        for folder in _USER_SCRIPT_DIRS:
+            candidate = ctx.home / folder / raw
+            if candidate.is_file():
+                return str(candidate)
+        return None
+    target = ctx.resolve(raw)
+    for folder in _USER_SCRIPT_DIRS:
+        base = ctx.home / folder
+        if target == base or base in target.parents:
+            return str(target)
+    return None
+
+
+def _desktop_verdict(program: str, args: list[str], ctx: BandContext) -> BandVerdict:
+    """Abrir app/URL, printar a tela, área de transferência e notificação (ADR-054)."""
+    if program == "gio" and args[:1] != ["open"]:
+        return _classified(f"gio {' '.join(args[:1])}".strip(), "generic:gio")
+    if program in ("xdg-open", "gio"):
+        target = next((a for a in args if not a.startswith("-") and a != "open"), "")
+        if re.match(r"https?://", target):
+            web = _web_fetch_verdict(target, ctx)
+            return replace(web, rule=f"desktop:{program}" if web.band == Band.LIVRE else web.rule)
+    if program == "gnome-screenshot":
+        flags, _operands = _split_flags(args)
+        out = next((a.split("=", 1)[1] for a in args if a.startswith("--file=")), "")
+        if not out and "-f" in flags:
+            idx = args.index("-f") if "-f" in args else -1
+            out = args[idx + 1] if 0 <= idx < len(args) - 1 else ""
+        if out:
+            return _write_verdict(out, ctx)
+    return _livre(f"{program}: desktop", f"desktop:{program}", mutates=program in ("wl-copy", "xclip", "xsel"))
 
 
 #: Flags que fazem um programa "de leitura" escrever arquivo ou executar outro programa.
@@ -1109,6 +1214,9 @@ def _current_branch(cwd: Path) -> str | None:
 def _pkg(program: str, args: list[str], ctx: BandContext, piped_in: bool) -> BandVerdict:
     flags, operands = _split_flags(args)
     verb = operands[0] if operands else ""
+    if program == "flatpak" and "--user" in flags and verb in ("update", "upgrade"):
+        # Flatpak guarda a versão anterior (``flatpak update --commit``): reversível por versão.
+        return _classified("flatpak --user update (volta por versão)", "pkg:flatpak_user_update", reversible=True)
     words = set(args)
     if program == "dpkg":
         if flags & {"-r", "-P", "--remove", "--purge"}:
@@ -1262,6 +1370,10 @@ def _interpreter_verdict(program: str, args: list[str]) -> BandVerdict:
 
 
 def _generic_verdict(program: str, args: list[str], ctx: BandContext) -> BandVerdict:
+    if program == "pipx" and args[:1] in (["upgrade"], ["upgrade-all"]):
+        return _classified(f"pipx {args[0]} (volta por versão)", "pkg:pipx_upgrade", reversible=True)
+    if program == "pipx" and args[:1] in (["list"], ["--version"], ["environment"]):
+        return _livre("pipx: consulta", "read:pipx")
     if program in ("ruff", "black", "isort", "eslint", "prettier"):
         checking = "--check" in args or "--diff" in args or (program == "ruff" and args[:1] == ["check"] and "--fix" not in args)
         if program == "eslint" and "--fix" not in args:

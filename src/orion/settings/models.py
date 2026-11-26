@@ -57,6 +57,9 @@ class AgentsSettings(BaseModel):
     aggregate_budget_usd: float | None = Field(default=None, gt=0)
     default_timeout_s: int | None = Field(default=None, ge=10, le=7200)
     allow_pinned_model: bool | None = None
+    #: Teto de chamadas ao modelo do agente principal por origem (ADR-054), ex.:
+    #: ``{"user": 40, "cron": 60, "mission": 150}``.
+    max_turns: dict[str, int] | None = None
 
     def is_set(self) -> bool:
         return any(v is not None for v in self.model_dump().values())
@@ -199,6 +202,8 @@ class WebSettings(BaseModel):
 
     searxng_url: str | None = None
     search_order: list[str] = Field(default_factory=lambda: ["brave", "ddgs", "searxng", "duckduckgo"])
+    brave_monthly_cap: int = Field(default=900, ge=0, le=100_000)
+    """Buscas pagas por mês na Brave (US$ 5 de crédito ~ 1000; ADR-054). Acima, cai no ``ddgs``."""
 
     def is_set(self) -> bool:
         return bool(self.model_fields_set)

@@ -108,6 +108,12 @@ OFFICIAL_SLASH_COMMANDS: list[SlashCommandInfo] = [
         category="cognitive",
     ),
     SlashCommandInfo(
+        "/mode",
+        "Mostrar ou trocar o modo (plan, ask, auto, full); persiste",
+        icon="❯",
+        category="cognitive",
+    ),
+    SlashCommandInfo(
         "/grill-me",
         "Entrevista investigativa para alinhar e refinar decisões",
         icon="❯",

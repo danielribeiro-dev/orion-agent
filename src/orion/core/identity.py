@@ -44,7 +44,8 @@ _DEFAULT_TONE_RULES: list[str] = [
     "Prefira respostas concisas; expanda apenas quando solicitado.",
 ]
 
-_DEFAULT_PERSONA_PATH = Path.home() / ".orion" / "persona.json"
+def _default_persona_path() -> Path:
+    return Path.home() / ".orion" / "persona.json"
 
 
 class IdentityManager:
@@ -64,7 +65,7 @@ class IdentityManager:
     """
 
     def __init__(self, persona_path: Path | None = None) -> None:
-        self._persona_path: Path = persona_path or _DEFAULT_PERSONA_PATH
+        self._persona_path: Path = persona_path or _default_persona_path()
         self._identity: SystemIdentity = self._build_identity()
 
     # ------------------------------------------------------------------

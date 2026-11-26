@@ -22,12 +22,14 @@ O engine não faz I/O direto: modelo e runtime entram por injeção.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from orion.gateway.models import ContentBlock, LLMMessage, MessageRole, ToolSpec
 
@@ -87,6 +89,36 @@ LAYER_BREAK = "\n<!--orion-layer-->\n"
 DEFAULT_TOOL_OUTPUT_LIMIT = 30_000
 """Teto de caracteres por saída de tool (~7,5k tokens); o excedente é cortado no meio."""
 
+#: ``max_turns`` por origem (ADR-054): interativo 40, loop/cron 60, missão 150.
+DEFAULT_MAX_TURNS: dict[str, int] = {
+    "user": 40,
+    "daemon": 40,
+    "subagent": 40,
+    "loop": 60,
+    "cron": 60,
+    "mission": 150,
+}
+
+
+def max_turns_for(origin: str, overrides: Mapping[str, int] | None = None) -> int:
+    """Teto de chamadas ao modelo por turno para *origin* (``agents.max_turns`` sobrescreve)."""
+    if overrides:
+        value = overrides.get(origin)
+        if isinstance(value, int) and value >= 1:
+            return value
+    return DEFAULT_MAX_TURNS.get(origin, DEFAULT_MAX_TURNS["user"])
+
+
+#: Detector de laço (ADR-054): repetições da mesma chamada até pedir replanejamento e até parar.
+LOOP_REPLAN_AT = 3
+LOOP_STOP_AT = LOOP_REPLAN_AT + 2
+#: Tools que leem estado que muda sozinho: repetir a mesma chamada é esperar, não laço.
+LOOP_EXEMPT_TOOLS = frozenset({"bash_output", "task_get", "task_list", "todo_write"})
+LOOP_REPLAN_MESSAGE = (
+    "[ORION] Esta é a {count}ª chamada idêntica a '{tool}' neste turno e o resultado não muda. "
+    "Pare e replaneje: mude a abordagem, use outra ferramenta ou explique ao Senhor o que bloqueia."
+)
+
 CANCELLED_MESSAGE = "Cancelado pelo usuário antes da execução."
 REFUSAL_MESSAGE = "O modelo recusou-se a responder a este pedido."
 CONTINUE_MESSAGE = "Continue exatamente de onde parou."
@@ -117,6 +149,53 @@ class ModelTurn:
         return "".join(b.thinking or "" for b in self.blocks if b.type == "thinking")
 
 
+class EnvironmentPort(Protocol):
+    """Onde o ORION está (ADR-054). Montado fora do ``orion.core``; o engine só lê texto.
+
+    ``stable_block`` é congelado por sessão (cwd, HOME, SO, sessão gráfica, tools de desktop) e
+    vira uma camada cacheável; ``volatile_line`` (data, hora, modo) vai no fim do system para
+    não invalidar o cache do prefixo.
+    """
+
+    def stable_block(self) -> str: ...
+
+    def volatile_line(self) -> str: ...
+
+
+@dataclass(frozen=True)
+class StepRecord:
+    """Um passo executado: tool, assinatura dos argumentos e resultado curto."""
+
+    turn_index: int
+    tool: str
+    signature: str
+    success: bool
+    summary: str
+
+
+@dataclass
+class TurnCheckpoint:
+    """Passos do ``run`` atual, exposto para a missão retomar (Sprint 2 da v0.5.4)."""
+
+    steps: list[StepRecord] = field(default_factory=list)
+    last_result: str = ""
+    model_calls: int = 0
+    stopped: str | None = None  # None | "loop" | "max_turns" | "done"
+
+    def report(self, limit: int = 12) -> str:
+        """Resumo legível dos últimos passos (relatório de parada)."""
+        lines = [
+            f"- {'✔' if s.success else '✖'} {s.tool}: {s.summary}" for s in self.steps[-limit:]
+        ]
+        return "\n".join(lines) or "- nenhum passo executado"
+
+
+def call_signature(tool: str, params: Mapping[str, object]) -> str:
+    """Hash estável de (tool, argumentos canônicos)."""
+    payload = json.dumps(dict(params), ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(f"{tool}\x00{payload}".encode()).hexdigest()[:16]
+
+
 PrepareMessages = Callable[[list[LLMMessage]], Awaitable[list[LLMMessage] | None]]
 """``await prepare(messages) -> novas mensagens | None`` (auto-compactação e poda)."""
 
@@ -130,12 +209,15 @@ def compose_system(
     skills_engine: SkillsEngine | None = None,
     extra: str = "",
     project_context: str = "",
+    environment: str = "",
+    now: str = "",
 ) -> str:
     """System prompt em camadas, da mais estável à mais volátil (apto a prompt caching).
 
     1. identidade + regras · 2. core da memória (ou manifest) + skills · 3. ``CLAUDE.md``/``ORION.md`` do projeto
-    · 4. avisos de sessão (``extra``, ex.: modo plano). As camadas são unidas por
-    ``LAYER_BREAK``; sem contadores por turno, o prefixo só muda quando uma camada muda.
+    · 4. ``<ambiente>`` congelado da sessão · 5. avisos de sessão (``extra``, ex.: modo plano) ·
+    6. ``now`` (data, hora e modo), a última linha. As camadas são unidas por ``LAYER_BREAK``;
+    o prefixo só muda quando uma camada muda.
     """
     base = [DELIM_SYSTEM_START]
     if identity_manager is not None:
@@ -171,8 +253,12 @@ def compose_system(
             + _DELIM_FORGERY.sub("<<", project_context.strip())
             + "\n</project_instructions>"
         )
+    if environment.strip():
+        layers.append(environment.strip())
     if extra:
         layers.append(extra)
+    if now.strip():
+        layers[-1] += "\n" + now.strip()
     layers[-1] += "\n" + DELIM_SYSTEM_END
     return LAYER_BREAK.join(layers)
 
@@ -207,6 +293,16 @@ def _with_recall(messages: list[LLMMessage], turn: LLMMessage, recalled: str) ->
             blocks[last_text] = ContentBlock.of_text((blocks[last_text].text or "") + recalled)
         out[position] = message.model_copy(update={"content": blocks})
     return out
+
+
+def _with_note(result: ContentBlock, note: str) -> ContentBlock:
+    """O ``tool_result`` com um aviso do ORION depois da saída (fora dos delimitadores)."""
+    content = result.content
+    if isinstance(content, list):
+        blocks = [*content, ContentBlock.of_text(note)]
+        return ContentBlock.of_tool_result(result.tool_use_id or "", blocks, is_error=bool(result.is_error))
+    text = f"{content or ''}\n\n{note}"
+    return ContentBlock.of_tool_result(result.tool_use_id or "", text, is_error=bool(result.is_error))
 
 
 def split_layers(system: str) -> list[str]:
@@ -257,6 +353,12 @@ class ReActEngine:
         on_message: observa cada mensagem anexada à conversa (persistência da sessão).
         tool_output_limit: teto de caracteres por saída de tool.
         agent_id:   identifica um subagent nos eventos publicados (``None`` = agente principal).
+        environment: porta do bloco ``<ambiente>`` (ADR-054); ``None`` omite o bloco.
+        on_checkpoint: observa o checkpoint depois de cada lote de tools (missões, Sprint 2).
+
+    Detector de laço (ADR-054): a mesma tool com os mesmos argumentos ``LOOP_REPLAN_AT`` vezes
+    no mesmo ``run`` recebe um aviso para replanejar; ``LOOP_STOP_AT`` vezes encerra o ``run``
+    com um relatório dos passos (``checkpoint.stopped == "loop"``).
     """
 
     def __init__(
@@ -276,8 +378,14 @@ class ReActEngine:
         on_message: Callable[[LLMMessage], None] | None = None,
         tool_output_limit: int = DEFAULT_TOOL_OUTPUT_LIMIT,
         agent_id: str | None = None,
+        environment: EnvironmentPort | None = None,
+        on_checkpoint: Callable[[TurnCheckpoint], None] | None = None,
     ) -> None:
         self._agent_id = agent_id
+        self._environment = environment
+        self._on_checkpoint = on_checkpoint
+        self._checkpoint = TurnCheckpoint()
+        self._repeats: dict[str, int] = {}
         self._bus = event_bus
         self._llm = llm
         self._max_turns = max_turns
@@ -316,11 +424,29 @@ class ReActEngine:
         """Conversa completa (histórico + este run), sempre estruturalmente válida."""
         return list(self._messages)
 
+    @property
+    def checkpoint(self) -> TurnCheckpoint:
+        """Passos do ``run`` atual (ou do último)."""
+        return self._checkpoint
+
     def system_prompt(self) -> str:
         extra = self._system_extra() if self._system_extra is not None else ""
         context = self._project_context() if self._project_context is not None else ""
+        environment = now = ""
+        if self._environment is not None:
+            try:
+                environment = self._environment.stable_block()
+                now = self._environment.volatile_line()
+            except Exception:  # noqa: BLE001 - ambiente indisponível não derruba o turno
+                logger.warning("ReActEngine: bloco de ambiente indisponível", exc_info=True)
         return compose_system(
-            self._identity_manager, self._manifest_generator, self._skills_engine, extra, context
+            self._identity_manager,
+            self._manifest_generator,
+            self._skills_engine,
+            extra,
+            context,
+            environment=environment,
+            now=now,
         )
 
     def tool_specs(self) -> list[ToolSpec]:
@@ -377,6 +503,8 @@ class ReActEngine:
         self._append(turn_message)
         self._fsm.reset()
         self._fsm.transition(AgentState.CONTEXT_ASSEMBLY)
+        self._checkpoint = TurnCheckpoint()
+        self._repeats = {}
 
         pending: list[_Call] = []
         accumulated = ""
@@ -403,6 +531,7 @@ class ReActEngine:
                     messages=_with_recall(self._messages, turn_message, recalled),
                     tools=self.tool_specs(),
                 )
+                self._checkpoint.model_calls = turn_index + 1
                 if turn.blocks:
                     self._append(LLMMessage(role=MessageRole.ASSISTANT, content=list(turn.blocks)))
                 calls = self._plan_calls(turn, turn_index)
@@ -413,6 +542,7 @@ class ReActEngine:
                 if calls:
                     accumulated = ""  # texto antes de tools é narração; a resposta é a do fim
                     await self._run_calls(calls, turn_index)
+                    looping = self._track_loops(calls, turn_index)
                     self._append(
                         LLMMessage(
                             role=MessageRole.USER,
@@ -420,6 +550,17 @@ class ReActEngine:
                         )
                     )
                     pending = []
+                    self._notify_checkpoint()
+                    if looping is not None:
+                        answer = self._loop_report(looping)
+                        # A conversa fecha com o relatório do assistente (nunca dois "user" seguidos).
+                        self._append(LLMMessage(role=MessageRole.ASSISTANT, content=[ContentBlock.of_text(answer)]))
+                        self._checkpoint.stopped = "loop"
+                        self._notify_checkpoint()
+                        if self._fsm.can_transition(AgentState.REASONING):
+                            self._fsm.transition(AgentState.REASONING)
+                        await self._finish(turn_index, answer)
+                        return answer
                     continue
 
                 if turn.stop_reason == "max_tokens" and continuations < MAX_CONTINUATIONS:
@@ -431,9 +572,13 @@ class ReActEngine:
                 answer = accumulated + turn.text
                 if turn.stop_reason == "refusal":
                     answer = (answer + "\n\n" if answer.strip() else "") + REFUSAL_MESSAGE
+                self._checkpoint.stopped = "done"
+                self._notify_checkpoint()
                 await self._finish(turn_index, answer)
                 return answer
 
+            self._checkpoint.stopped = "max_turns"
+            self._notify_checkpoint()
             await self._bus.publish(
                 TurnCompleted(
                     session_id=self._session_id,
@@ -449,6 +594,48 @@ class ReActEngine:
             await self._publish_cancelled()
             self._fsm.reset()
             raise
+
+    # ------------------------------------------------------------------
+    # Detector de laço e checkpoint (ADR-054)
+    # ------------------------------------------------------------------
+
+    def _track_loops(self, calls: list[_Call], turn_index: int) -> str | None:
+        """Registra os passos; avisa na 3ª repetição e devolve a tool que chegou à 5ª."""
+        stop: str | None = None
+        for call in calls:
+            tool = call.action.tool
+            signature = call_signature(tool, call.action.params)
+            observation = call.observation
+            output = observation.output if observation is not None else ""
+            success = bool(observation.success) if observation is not None else False
+            summary = " ".join(output.split())[:160]
+            self._checkpoint.steps.append(StepRecord(turn_index, tool, signature, success, summary))
+            self._checkpoint.last_result = output[:2000]
+            if tool in LOOP_EXEMPT_TOOLS:
+                continue
+            count = self._repeats.get(signature, 0) + 1
+            self._repeats[signature] = count
+            if count >= LOOP_STOP_AT:
+                stop = stop or tool
+            elif count >= LOOP_REPLAN_AT and call.result is not None:
+                note = LOOP_REPLAN_MESSAGE.format(count=count, tool=tool)
+                call.result = _with_note(call.result, note)
+        return stop
+
+    def _loop_report(self, tool: str) -> str:
+        return (
+            f"Parei: chamei '{tool}' {LOOP_STOP_AT} vezes com os mesmos argumentos sem avançar, "
+            "mesmo depois de replanejar.\n\nÚltimos passos:\n"
+            f"{self._checkpoint.report()}\n\nDiga como prefere seguir, Senhor."
+        )
+
+    def _notify_checkpoint(self) -> None:
+        if self._on_checkpoint is None:
+            return
+        try:
+            self._on_checkpoint(self._checkpoint)
+        except Exception:  # noqa: BLE001 - observador nunca derruba o turno
+            logger.warning("ReActEngine: on_checkpoint falhou", exc_info=True)
 
     # ------------------------------------------------------------------
     # Finalização e cancelamento

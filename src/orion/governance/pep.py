@@ -65,6 +65,7 @@ from orion.governance.bands import (
     BandVerdict,
     classify_action,
     is_external_content_tool,
+    is_reversible,
 )
 from orion.governance.classifier import (
     ClassifierRequest,
@@ -164,6 +165,8 @@ def min_mode(a: AutonomyMode, b: AutonomyMode) -> AutonomyMode:
 
 #: Tools whose ``cwd``/``path`` must stay inside the scope of a confined (subagent) PEP.
 _CWD_SCOPED_TOOLS = frozenset({"run_command", "glob", "grep", "search_files"})
+#: Buscas que, sem ``path``, começam no HOME do Senhor (ADR-054).
+_HOME_DEFAULT_TOOLS = frozenset({"glob", "grep", "search_files"})
 
 
 # ---------------------------------------------------------------------------
@@ -731,8 +734,13 @@ class PolicyEnforcementPoint:
         verdict: BandVerdict,
         match: RuleMatch | None,
         escalations: list[Escalation],
+        plan: SnapshotPlan | None = None,
     ) -> tuple[bool, str]:
         """Faixa Classificada no modo ``auto``: regra allow, estágio 1, estágio 2, o Senhor.
+
+        Estágio 2 sem resposta (ADR-054): ação reversível executa com snapshot
+        (``fallback:reversible``); irreversível pergunta ao Senhor ou, sem humano, vira pendência
+        na Inbox.
 
         Regra ``allow`` nunca libera ``sudo`` (invariante do v0.5.0); o classificador pode.
         Aprovação do Senhor numa escalada só do classificador conta como aprovação comum
@@ -755,6 +763,11 @@ class PolicyEnforcementPoint:
         source = f"classifier:{result.stage}"
         if result.decision == Decision.ALLOW:
             return True, source
+        if result.failed and result.decision == Decision.ESCALATE and result.band < Band.PRESENCA:
+            if self._fallback_reversible(verdict, plan):
+                return True, "fallback:reversible"
+            if not self._interactive and self._ceiling is None:
+                await self._defer(action, level, replace(verdict, reason=f"{verdict.reason}; {result.reason}"))
         if result.band >= Band.PRESENCA:
             raised = verdict.raised(result.band, result.reason, f"classifier:{result.stage}")
             return await self._presence(action, level, raised, escalations)
@@ -779,6 +792,18 @@ class PolicyEnforcementPoint:
         reason = f"classificador: {result.reason}"
         approved = await self._escalate(action, level, [*escalations, Escalation("classifier", reason)])
         return approved, "user" if not escalations else "user_escalation"
+
+    def _fallback_reversible(self, verdict: BandVerdict, plan: SnapshotPlan | None) -> bool:
+        """O ORION consegue desfazer a ação sozinho (ADR-054)?
+
+        Sem ops destrutivas, vale o veredito (Livre, estágio 1, volta por versão). Com ops,
+        só quando o plano de snapshot existe e o motor está ligado.
+        """
+        if not is_reversible(verdict):
+            return False
+        if verdict.ops:
+            return plan is not None and not plan.unresolved and self.reversibility is not None
+        return True
 
     def _take_snapshot(self, action: Action, verdict: BandVerdict, plan: SnapshotPlan | None) -> Snapshot | None:
         edited = self._edited_params.get(action.event_id)
@@ -906,10 +931,13 @@ class PolicyEnforcementPoint:
             if confined:
                 approved = await self._escalate(action, level, confined)
                 source = "user_escalation"
+            elif verdict.band >= Band.PRESENCA and nuclear is None:
+                # ADR-054: ``full`` executa tudo, menos Presença (grant, o Senhor ou a Inbox).
+                approved, source = await self._presence(action, level, verdict, [])
             else:
                 approved, source = True, "mode"
         else:
-            approved, source = await self._decide_auto(action, level, verdict, match, escalations)
+            approved, source = await self._decide_auto(action, level, verdict, match, escalations, plan)
 
         if not approved:
             self._audit.log_denied(
@@ -949,6 +977,7 @@ class PolicyEnforcementPoint:
         verdict: BandVerdict,
         match: RuleMatch | None,
         escalations: list[Escalation],
+        plan: SnapshotPlan | None = None,
     ) -> tuple[bool, str]:
         """Modo ``auto`` (ADR-046): a faixa decide; sudo e "fora do escopo" vão ao classificador."""
         confined = [e for e in escalations if e.kind == "outside_workspace" and self._cwd_confined]
@@ -964,7 +993,7 @@ class PolicyEnforcementPoint:
         if band >= Band.PRESENCA:
             return await self._presence(action, level, verdict, sensitive)
         others = [e for e in escalations if e.kind in ("outside_workspace", "sudo")]
-        return await self._classified(action, level, verdict, match, others)
+        return await self._classified(action, level, verdict, match, others, plan)
 
     def _note_hosts(self, action: Action, verdict: BandVerdict) -> None:
         if verdict.outbound_hosts:
@@ -1255,6 +1284,8 @@ class PolicyEnforcementPoint:
                     found.append(Escalation("outside_workspace", f"cwd fora do workspace: {cwd}"))
         if self._confine_reads and (action.tool in _CWD_SCOPED_TOOLS or action.tool == "read_file"):
             read_path = str(action.params.get("path", "")) or None
+            if read_path is None and action.tool in _HOME_DEFAULT_TOOLS:
+                read_path = str(Path.home())  # ADR-054: busca sem caminho começa no HOME
             if read_path:
                 try:
                     self._scope.assert_allowed(read_path)

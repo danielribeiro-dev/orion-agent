@@ -5,7 +5,7 @@
 - **Repositório:** `orion-agent`
 - **Fase Atual:** Fase 5 (v0.5.0 Claude-Grade Agent) **EM ANDAMENTO** 🟡 (Sprint 0 concluída; v0.4.0 implementada, tags/merge pendentes)
 - **Linhas de Código em `src/`:** ~16.300 linhas de produção
-- **Testes:** 2697 passando, cobertura global 92,87% (medido em 21/11/2026 após a v0.5.3 Sprint 4.1) ✅
+- **Testes:** 2783 coletados e verdes, cobertura global 93% em duas passadas; lab 37 cenários (medido em 26/11/2026 após a v0.5.4 Sprint 1) ✅
 
 ---
 
@@ -273,3 +273,15 @@ Especificação: `docs/planning/versions/v0.5.0/VERSION.md`. Voz e daemon de voz
 - [ ] Sprint 4A — Radar e planilha (pode correr antes da 3)
 - [ ] Sprint 4B — Plataformas
 - [ ] Sprint 5 — Sombra e subida de estágio
+
+### v0.5.4 Mãos Livres — Sprint 1: Destravar a autonomia (26/11/2026) ✅
+- [x] `<ambiente>` no system (porta `EnvironmentPort`, `runtime/session_env.py`); buscas sem caminho começam no HOME com poda e teto (`runtime/tools/walk.py`)
+- [x] Falha do classificador decidida pelo modo (`ClassifierVerdict.failed`, `is_reversible`, `fallback:reversible`, pendência sem humano); `full` não executa Presença (emenda do ADR-046)
+- [x] Estágio 1 de desktop, scripts do Senhor e atualização reversível por versão
+- [x] `/mode` e Shift+Tab gravam o modo; `/goal` não rebaixa `full`
+- [x] `launch_app`, `open_url`, `screenshot`, `clipboard_read/write`; `run_command` recusa app gráfico
+- [x] `max_turns` por origem, detector de laço, `TurnCheckpoint`
+- [x] Brave com teto mensal (`search_usage.json`), 402 cai no `ddgs`
+- [x] HOME isolado nos testes e guarda do `audit.log` real (CA-06); defaults de caminho lidos na hora
+- [ ] Manual no GNOME (CA-04) e rodada real 2 com a Fase D (Senhor)
+

@@ -25,7 +25,9 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_LOG_PATH = Path.home() / ".orion" / "audit.log"
+def _default_log_path() -> Path:
+    """Lido na hora (HOME isolado nos testes, CA-06); nunca congelado na importação."""
+    return Path.home() / ".orion" / "audit.log"
 
 
 class AuditLogger:
@@ -37,7 +39,7 @@ class AuditLogger:
     """
 
     def __init__(self, log_path: Path | None = None, agent_id: str | None = None) -> None:
-        self._path: Path = log_path or _DEFAULT_LOG_PATH
+        self._path: Path = log_path or _default_log_path()
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._agent_id = agent_id
 

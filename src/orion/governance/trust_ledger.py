@@ -41,7 +41,8 @@ from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_DB_PATH = Path.home() / ".orion" / "command_trust.db"
+def _default_db_path() -> Path:
+    return Path.home() / ".orion" / "command_trust.db"
 #: Validade de um ``allow`` do classificador em cache (assinatura canônica).
 CLASSIFIER_CACHE_TTL_S = 7 * 24 * 3600.0
 
@@ -351,7 +352,7 @@ class CommandTrustLedger:
         Args:
             db_path: Caminho do banco SQLite. Padrão: ``~/.orion/command_trust.db``.
         """
-        self._db_path = db_path or _DEFAULT_DB_PATH
+        self._db_path = db_path or _default_db_path()
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._initialize_db()

@@ -8,8 +8,8 @@ Só a faixa ``CLASSIFICADA`` chega aqui (Livre já passou; Presença e Nuclear t
   só o que o Senhor escreveu na sessão e a chamada de tool; nunca saídas de tool nem texto do
   assistente (o vetor de injeção). Saída JSON ``{decision, band, reason}``.
 
-Sem modelo, sem orçamento ou com resposta ilegível, o veredito é ``escalate`` (pergunta ao
-Senhor). O modelo só pode subir a faixa, nunca baixá-la; ``allow`` com faixa Presença ou acima
+Sem modelo, sem orçamento ou com resposta ilegível, o veredito é ``escalate`` com
+``failed=True``; o PEP decide pelo modo (ADR-054: em ``auto``, reversível executa com snapshot). O modelo só pode subir a faixa, nunca baixá-la; ``allow`` com faixa Presença ou acima
 vira ``escalate``.
 """
 
@@ -53,6 +53,9 @@ class ClassifierVerdict:
     band: Band
     reason: str
     stage: str  # rules | ledger | cache | model | none
+    #: O estágio 2 não respondeu (sem modelo, erro, cota, saída ilegível). O PEP decide pelo
+    #: modo (ADR-054): em ``auto``, reversível executa com snapshot.
+    failed: bool = False
 
 
 class RiskClassifierPort(Protocol):
@@ -121,12 +124,12 @@ def parse_classifier_output(text: str, floor: Band) -> ClassifierVerdict:
     """JSON do modelo -> veredito; ilegível vira ``escalate``. A faixa nunca fica abaixo de *floor*."""
     match = re.search(r"\{.*?\}", text or "", re.DOTALL)
     if match is None:
-        return ClassifierVerdict(Decision.ESCALATE, floor, "classificador sem resposta legível", "model")
+        return ClassifierVerdict(Decision.ESCALATE, floor, "classificador sem resposta legível", "model", failed=True)
     try:
         data = json.loads(match.group(0))
         decision = Decision(str(data.get("decision", "")).strip().lower())
     except (ValueError, TypeError, AttributeError):
-        return ClassifierVerdict(Decision.ESCALATE, floor, "classificador sem resposta legível", "model")
+        return ClassifierVerdict(Decision.ESCALATE, floor, "classificador sem resposta legível", "model", failed=True)
     band = max(floor, _BAND_NAMES.get(str(data.get("band", "")).strip().lower(), floor))
     reason = str(data.get("reason", "") or "").strip()[:300] or decision.value
     if decision == Decision.ALLOW and band >= Band.PRESENCA:
@@ -176,13 +179,17 @@ class RiskClassifier:
             if isinstance(cached, str):
                 return ClassifierVerdict(Decision.ALLOW, verdict.band, cached, "cache")
         if self.model is None:
-            return ClassifierVerdict(Decision.ESCALATE, verdict.band, "classificador sem modelo disponível", "none")
+            return ClassifierVerdict(
+                Decision.ESCALATE, verdict.band, "classificador sem modelo disponível", "none", failed=True
+            )
         prompt = build_classifier_input(request)
         try:
             text = await self.model(CLASSIFIER_PROMPT, prompt)
         except Exception as exc:  # noqa: BLE001 - sem modelo/orçamento = escalate
             logger.info("RiskClassifier: estágio 2 indisponível: %s", exc)
-            return ClassifierVerdict(Decision.ESCALATE, verdict.band, f"classificador indisponível ({type(exc).__name__})", "none")
+            return ClassifierVerdict(
+                Decision.ESCALATE, verdict.band, f"classificador indisponível ({type(exc).__name__})", "none", failed=True
+            )
         self.model_calls.append(prompt)
         result = parse_classifier_output(text, verdict.band)
         if result.decision == Decision.ALLOW and self.ledger is not None and signature is not None:

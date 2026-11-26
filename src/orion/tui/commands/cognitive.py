@@ -37,7 +37,9 @@ class GoalCommand(BaseSlashCommand):
     async def execute(self, args: str, context: CommandContext) -> CommandResult:
         from orion.tui.session import AgentMode
 
-        context.session.set_mode(AgentMode.AUTO)
+        # ADR-054: /goal nunca rebaixa; só sobe plan/ask para auto (full continua full).
+        if context.session.mode in (AgentMode.PLAN, AgentMode.ASK):
+            context.session.set_mode(AgentMode.AUTO)
         await context.session.run_turn(
             f"Conclua esta meta de ponta a ponta, corrigindo falhas até validá-la: {args}"
         )

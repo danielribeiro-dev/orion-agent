@@ -534,6 +534,7 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
   5. `max_turns` por origem (interativo 40, loop/cron 60, missão 150) com detector de laço (3 repetições → replanejar; +2 → parar).
   6. Tools de desktop com faixa: `launch_app`, `open_url`, `screenshot`, `clipboard_read/write`.
 * **Consequências:** o `auto` passa a depender da reversibilidade, não do modelo free. O risco residual é ação reversível indesejada, coberta por `/undo` e auditoria. Nuclear e blocklist não mudam.
+* **Execução (26/11/2026, Sprint 1):** emenda o item 4 do ADR-046: em `full`, Presença deixa de virar Classificada e passa por grant, pergunta ou Inbox. Reversível = Livre, estágio 1, volta por versão (`flatpak --user update`, `pipx upgrade`) ou ops com plano de snapshot; `sudo`, envio para fora e alvos não resolvidos nunca são. `~/.local/share/applications` e `~/.local/share/flatpak/exports` viraram sensíveis (Presença), porque `launch_app` de entrada instalada é Livre. O modo persiste na chave `mode` já existente do `settings.json`.
 
 ### ADR-055: Missões duráveis [v0.5.4]
 * **Status:** Aprovado (25/11/2026).

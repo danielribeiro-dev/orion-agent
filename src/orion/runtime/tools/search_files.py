@@ -29,11 +29,13 @@ Excluded directories (always):
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 from orion.runtime.provider import RuntimeResult
 from orion.runtime.tools.base import BaseTool
+from orion.runtime.tools.walk import Walk, cap_note, home_root, matches_glob
 
 _IGNORED_DIRS = frozenset(
     {
@@ -67,7 +69,7 @@ class SearchFilesTool(BaseTool):
     input_schema = {
         "type": "object",
         "properties": {
-            "path": {"type": "string", "description": "Root directory (default: current)."},
+            "path": {"type": "string", "description": "Root directory (default: the Senhor's HOME)."},
             "pattern": {"type": "string", "description": "Glob for file names, e.g. '*.py'."},
             "mode": {"type": "string", "enum": ["glob", "grep"]},
             "regex": {"type": "string", "description": "Regex searched inside files (grep mode)."},
@@ -80,7 +82,7 @@ class SearchFilesTool(BaseTool):
 
     async def run(
         self,
-        path: str = ".",
+        path: str | None = None,
         pattern: str = "*",
         mode: str = "glob",
         regex: str | None = None,
@@ -89,13 +91,14 @@ class SearchFilesTool(BaseTool):
         include_hidden: bool = False,
         **_: Any,
     ) -> RuntimeResult:
-        root = Path(path).expanduser().resolve()
+        raw_root, from_home = home_root(path)
+        root = raw_root.resolve()
 
         if not root.exists():
             return RuntimeResult.fail(f"search_files: path not found: '{path}'")
 
         if mode == "glob":
-            return self._glob(root, pattern, max_results, include_hidden)
+            return self._glob(root, pattern, max_results, include_hidden, from_home)
 
         if mode in ("grep", "content"):  # "content" is the name the agent prompt uses
             file_pattern = pattern
@@ -103,11 +106,21 @@ class SearchFilesTool(BaseTool):
                 # Only a text was given: search it as a regex inside every file,
                 # instead of also (wrongly) using it as the file glob.
                 regex, file_pattern = pattern, "*"
-            return self._grep(root, file_pattern, regex, case_sensitive, max_results, include_hidden)
+            return self._grep(root, file_pattern, regex, case_sensitive, max_results, include_hidden, from_home)
 
         return RuntimeResult.fail(
             f"search_files: unknown mode '{mode}'. Choose 'glob' or 'grep'."
         )
+
+    @staticmethod
+    def _candidates(
+        root: Path, pattern: str, include_hidden: bool, from_home: bool
+    ) -> tuple[Walk | None, Iterable[Path]]:
+        """Arquivos que casam com *pattern*: caminhada podada a partir do HOME, ``rglob`` no resto."""
+        if not from_home:
+            return None, root.rglob(pattern)
+        walk = Walk(root, include_hidden=include_hidden)
+        return walk, (f for f in walk if matches_glob(f.relative_to(root).as_posix(), pattern))
 
     # ------------------------------------------------------------------
     # Glob mode
@@ -119,24 +132,27 @@ class SearchFilesTool(BaseTool):
         pattern: str,
         max_results: int,
         include_hidden: bool,
+        from_home: bool = False,
     ) -> RuntimeResult:
         matches: list[str] = []
-        for file_path in root.rglob(pattern):
+        walk, candidates = self._candidates(root, pattern, include_hidden, from_home)
+        for file_path in candidates:
             if len(matches) >= max_results:
                 break
-            if _should_skip(file_path, include_hidden):
+            if walk is None and _should_skip(file_path, include_hidden):
                 continue
             matches.append(str(file_path))
+        note = cap_note(walk) if walk is not None else ""
 
         if not matches:
             return RuntimeResult.ok(
-                f"search_files (glob): no files matching '{pattern}' under '{root}'.",
+                f"search_files (glob): no files matching '{pattern}' under '{root}'.{note}",
                 match_count=0,
-                truncated=False,
+                truncated=bool(note),
             )
 
-        truncated = len(matches) >= max_results
-        output = "\n".join(matches)
+        truncated = len(matches) >= max_results or bool(note)
+        output = "\n".join(matches) + note
         return RuntimeResult.ok(
             output,
             match_count=len(matches),
@@ -155,6 +171,7 @@ class SearchFilesTool(BaseTool):
         case_sensitive: bool,
         max_results: int,
         include_hidden: bool,
+        from_home: bool = False,
     ) -> RuntimeResult:
         flags = 0 if case_sensitive else re.IGNORECASE
         try:
@@ -167,9 +184,14 @@ class SearchFilesTool(BaseTool):
 
         # An explicit file path is searched directly (rglob inside a file finds nothing).
         explicit_file = root.is_file()
-        candidates = [root] if explicit_file else root.rglob(file_pattern)
+        walk = None
+        candidates: Iterable[Path]
+        if explicit_file:
+            candidates = [root]
+        else:
+            walk, candidates = self._candidates(root, file_pattern, include_hidden, from_home)
         for file_path in candidates:
-            if not explicit_file and _should_skip(file_path, include_hidden):
+            if not explicit_file and walk is None and _should_skip(file_path, include_hidden):
                 continue
             if not file_path.is_file():
                 continue
