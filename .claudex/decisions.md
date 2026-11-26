@@ -541,18 +541,21 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
 * **Contexto:** Um job do scheduler nasce `SUPERVISED`, nega CLASSIFICADA sem humano, não volta a rodar o pendente aprovado e ignora `budget_usd`/`agent`. Prospectar 4 h por dia exige trabalho longo, retomável e sem humano.
 * **Decisão:** `daemon/missions.py`: missão = objetivo + janela + orçamento de requisições + agente + modo + passos com checkpoint em `~/.orion/missions.db`. Começa só dentro da janela, para limpo no fim e relata no Telegram. CLASSIFICADA sem resposta vira pendência e a missão segue; aprovada, o passo volta à fila. Retoma do checkpoint depois de crash ou suspensão se ainda estiver na janela. `Schedule.budget_usd` e `agent` passam a valer. Missão só liga com teto diário de requisições >= 1000 (ADR-056), salvo opt-in explícito.
 * **Consequências:** idle continua zero token (ADR-022): só há chamada dentro da janela agendada. Nuclear agendado continua exigindo step-up local (ADR-032).
+* **Execução (26/11/2026, Sprint 2):** disparo em segundo plano por `Schedule.mission_id`; pendência aprovada volta à fila com grant exato, e o grant passou a cobrir também a faixa Classificada (antes só Presença); passos aprovados de um dia fechado seguem para a próxima janela; `/pausar` cancela na hora.
 
 ### ADR-056: Cota de requisições (`RequestQuota`) [v0.5.4]
 * **Status:** Aprovado (25/11/2026).
 * **Contexto:** O `BudgetGuard` só conta USD; modelos free custam zero e são limitados por requisição: 20/min e, por dia UTC, 1000 com 10 créditos comprados ou 50 sem (verificado em 25/11/2026). Tentativas falhas podem contar. Brave Search (US$ 5 de crédito/mês) e Google Places também têm tetos.
 * **Decisão:** `gateway/quota.py` conta requisições por dia UTC, por origem e por provedor em `~/.orion/quota.db`, com token bucket de 20/min para o OpenRouter free. O teto diário vem do `GET /api/v1/key` (sem registrar a chave). Reservas por origem (interativo 300, missão 600, memória+classificador 100) checadas antes da rede, com `QuotaExhausted` tipado. Brave por mês (padrão 900) e Places por dia. Visível em `/doctor`, `/status` e no relatório da missão.
 * **Consequências:** nenhuma origem de segundo plano consome a cota da conversa do Senhor; a política de modelos (ADR-053) ganha um limitador por volume, não só por custo.
+* **Execução (26/11/2026, Sprint 2):** grupos interativo (user, telegram, daemon, subagent), missão (mission, cron, loop) e fundo (memory, classifier); limite diário e 20/min só para `:free` do OpenRouter, janela por minuto no banco (vale entre processos); reservas escalam com teto de 50; Brave mensal e Places diário na mesma `quota.db`; `quota.db*` é estado protegido.
 
 ### ADR-057: Telegram bidirecional [v0.5.4]
 * **Status:** Aprovado (25/11/2026). Emenda o ADR-032 e o ADR-016.
 * **Contexto:** O bot só recebe `callback_query`; o Senhor quer falar com o ORION fora do terminal e parar envios na hora.
 * **Decisão:** o daemon aceita `message` só do `chat_id` da allowlist (outro remetente: ignorado e auditado). Texto vira prompt na thread "telegram" da daily com `origin=telegram`. Comandos `/status`, `/pausar`, `/retomar`, `/hoje`. Botões de aprovação seguem; NUCLEAR nunca é aprovado pelo Telegram; PRESENÇA só com `telegram.allow_presence: true` (padrão falso). O conteúdo recebido conta como entrada do Senhor, mas a sessão do Telegram nunca recebe segredos de volta.
 * **Consequências:** o Telegram vira canal de comando: o token do bot é segredo protegido (ADR-042) e a perda do celular é mitigada por `/pausar` local e revogação do token.
+* **Execução (26/11/2026, Sprint 2):** um único laço `getUpdates` despacha texto e botões (evita o 409 de dois long polls); opt-in de Presença em `daemon.notifications.telegram_allow_presence`; sem opt-in a mensagem sai sem botões.
 
 ### ADR-058: Navegador — Playwright MCP com Brave em perfil dedicado [v0.5.4]
 * **Status:** Aprovado (25/11/2026).
@@ -575,6 +578,7 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
 * **Contexto:** O prospector é negócio da TalkCode, não produto. O `FactScope.ORG` existe, mas é rebaixado para global.
 * **Decisão:** dados e código de negócio vivem em `~/.orion/workspaces/<org>/` (fonte da verdade em Markdown, `prospector.db`, MCP próprio, skills). O repositório só ganha capacidades genéricas. Fatos ditos no workspace vão para `scope=org`, entrando no core só quando a sessão está nele. Editar `empresa.md` é CLASSIFICADA reversível com snapshot. Credenciais de terceiros (Google, Brave) ficam em `~/.orion/secrets/` ou `~/.orion/.env`, estado protegido.
 * **Consequências:** o repositório segue público sem dados de cliente; o mesmo núcleo serve outras orgs e a persona "Guideon".
+* **Execução (26/11/2026, Sprint 2):** dentro de `~/.orion/workspaces/<org>/`, "project" vira `org`; `org` fora do workspace é recusado (nunca vira global).
 
 ### ADR-061: Confiança que aprende e autoextensão [v0.5.4]
 * **Status:** Aprovado (25/11/2026). Emenda o ADR-017 e o ADR-046.
@@ -586,6 +590,7 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
   4. Teto: até PRESENÇA. NUCLEAR, blocklist, EXTERNA e estado protegido nunca são aprendidos.
   5. `extension_install` (MCP ou skill) é CLASSIFICADA reversível, passa pela `spawn_policy` e grava com snapshot; com classe confiável e fonte na allowlist, roda sem perguntar.
 * **Consequências:** a fricção cai com o uso sem aprendizado silencioso. O ORION nunca edita o próprio PEP nem o trust ledger por tool.
+* **Execução (26/11/2026, Sprint 2):** classe só para `run_command`; também nunca cobre `sudo`, arquivo sensível, sessão contaminada ou subagent; o ledger exato do ADR-017 segue no estágio 1 do `auto` (aposentadoria recomendada depois de uso real). Autoextensão fica na Sprint 3.
 
 * **Emenda ao ADR-032 [v0.5.4] (25/11/2026, ADR-057):** o Telegram passa a receber texto do `chat_id` permitido como prompt; a regra de nenhuma aprovação nuclear remota continua.
 * **Emenda ao ADR-046 [v0.5.4] (25/11/2026, ADR-059):** quinta faixa **EXTERNA** (mensagem a terceiros), atendida só pelo OutboundGate; nenhum modo, nem `full`, a executa por outro caminho.

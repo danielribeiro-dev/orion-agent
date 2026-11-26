@@ -48,6 +48,7 @@ Sprint 4 additions (v0.3.0):
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import logging
 import re
@@ -98,7 +99,13 @@ from orion.governance.reversibility import (
     SnapshotPlan,
 )
 from orion.governance.rules import RuleMatch, RuleSet
-from orion.governance.trust_ledger import CommandCanonicalizer, CommandTrustLedger
+from orion.governance.trust_ledger import (
+    ClassTrust,
+    CommandCanonicalizer,
+    CommandTrustLedger,
+    TrustClass,
+    class_signature,
+)
 
 __all__ = [
     "ActionDeferred",
@@ -211,6 +218,8 @@ class PendingAction:
 
 #: Recebe a pendência; devolve o id dela na Inbox (ou None). Pode ser síncrono ou assíncrono.
 DeferralSink = Callable[[PendingAction], Any]
+#: Recebe a oferta de confiança; True aceita, False recusa, None deixa pendente em ``/trust``.
+TrustOfferSink = Callable[[TrustClass], Any]
 
 #: Negações automáticas (classificador) antes de devolver a decisão ao Senhor.
 MAX_CONSECUTIVE_DENIALS = 3
@@ -350,6 +359,11 @@ class PolicyEnforcementPoint:
         self._current_branch: Callable[[Path], str | None] | None = None
         self._root_devices: Callable[[], frozenset[str]] | None = None
         self._protected_branches: tuple[str, ...] | None = None
+        # ── Confiança que aprende (ADR-061) ──
+        self._class_trust: ClassTrust | None = None
+        self._class_project: Path | None = None
+        self._trust_offer: TrustOfferSink | None = None
+        self._trusted_actions: dict[str, str] = {}
 
     # ------------------------------------------------------------------
     # Public API
@@ -522,6 +536,96 @@ class PolicyEnforcementPoint:
             return tuple(str(m) for m in root._user_messages())
         except Exception:  # noqa: BLE001
             return ()
+
+    def attach_class_trust(self, trust: ClassTrust | None, *, project: Path | None = None) -> None:
+        """Placar de confiança por classe (ADR-061). Subagents (sob teto) nunca usam."""
+        if self._ceiling is None:
+            self._class_trust = trust
+            self._class_project = project
+
+    @property
+    def class_trust(self) -> ClassTrust | None:
+        return self._class_trust
+
+    def set_trust_offer(self, sink: TrustOfferSink | None) -> None:
+        """Quem pergunta ao Senhor "sempre permitir?": True aceita, False recusa, None adia."""
+        self._trust_offer = sink
+
+    def class_of(self, action: Action) -> str | None:
+        """Assinatura da classe (só ``run_command``); None se nunca aprendível."""
+        if action.tool != "run_command":
+            return None
+        return class_signature(str(action.params.get("command", "")), project=self._class_project)
+
+    def record_trust_decision(self, action: Action, approved: bool) -> TrustClass | None:
+        """Soma a decisão do Senhor no placar (TUI, Telegram, Inbox). Nuclear/blocklist: nunca."""
+        trust = self._class_trust
+        if trust is None:
+            return None
+        sig = self.class_of(action)
+        if sig is None:
+            return None
+        verdict = self.band_of(action)
+        if verdict.blocked or verdict.band >= Band.NUCLEAR:
+            return None
+        try:
+            return trust.record(sig, approved=approved, example=str(action.params.get("command", "")))
+        except Exception:  # noqa: BLE001 - placar indisponível nunca derruba a decisão
+            logger.warning("PEP: placar de confiança indisponível", exc_info=True)
+            return None
+
+    async def _learn(self, action: Action, approved: bool) -> None:
+        tc = self.record_trust_decision(action, approved)
+        trust = self._class_trust
+        if tc is None or trust is None or not approved or not tc.offer_due:
+            return
+        offered = trust.mark_offered(tc.signature) or tc
+        sink = self._trust_offer
+        if sink is None:
+            return  # fica em /trust como oferta pendente
+        try:
+            answer = sink(offered)
+            if inspect.isawaitable(answer):
+                answer = await answer
+        except Exception:  # noqa: BLE001 - oferta falha = fica pendente
+            logger.warning("PEP: oferta de confiança falhou", exc_info=True)
+            return
+        if answer is True:
+            trust.accept(tc.signature)
+        elif answer is False:
+            trust.decline(tc.signature)
+
+    def _trusted_class(
+        self, action: Action, verdict: BandVerdict, escalations: list[Escalation], nuclear: str | None
+    ) -> str | None:
+        """Classe aceita pelo Senhor cobre a ação? Teto: Presença; nunca nuclear, blocklist,
+        ``sudo``, arquivo sensível, sessão contaminada ou subagent."""
+        trust = self._class_trust
+        if (
+            trust is None
+            or self._ceiling is not None
+            or self.read_only
+            or self.contaminated
+            or nuclear is not None
+            or verdict.blocked
+            or verdict.sudo
+            or verdict.band > Band.PRESENCA
+            or any(e.kind in ("sudo", "sensitive_path") for e in escalations)
+            or (self._cwd_confined and escalations)
+        ):
+            return None
+        sig = self.class_of(action)
+        if sig is None:
+            return None
+        try:
+            if not trust.is_trusted(sig):
+                return None
+            trust.touch(sig)
+        except Exception:  # noqa: BLE001
+            logger.warning("PEP: placar de confiança indisponível", exc_info=True)
+            return None
+        self._trusted_actions[action.event_id] = sig
+        return sig
 
     def set_deferral(self, sink: DeferralSink | None) -> None:
         """Sem humano: para onde vão as pendências de Presença e Nuclear (Inbox)."""
@@ -748,6 +852,10 @@ class PolicyEnforcementPoint:
         """
         if match is not None and match.effect == "allow" and not verdict.sudo:
             return True, "rule"
+        # Aprovação explícita do Senhor (plano ou pendência da Inbox) cobre a Classificada também.
+        grant = self.grants.match(action.tool, dict(action.params), verdict.band)
+        if grant is not None:
+            return True, f"grant:{grant.id}"
         request = ClassifierRequest(
             tool=action.tool,
             params=dict(action.params),
@@ -920,6 +1028,8 @@ class PolicyEnforcementPoint:
         elif forced_ask:
             approved = await self._ask_user(action, level)
             source = "user"
+        elif (trusted := self._trusted_class(action, verdict, escalations, nuclear)) is not None:
+            approved, source = True, f"trust:{trusted}"
         elif mode == AutonomyMode.SUPERVISED:
             if escalations:
                 approved = await self._escalate(action, level, escalations)
@@ -1059,6 +1169,10 @@ class PolicyEnforcementPoint:
         conteúdo externo viram conhecidos; o resultado de web/MCP contamina a sessão.
         """
         hosts = self._action_hosts.pop(action_id, ())
+        trusted = self._trusted_actions.pop(action_id, None)
+        if trusted and not success and action_id in self._snapshots and self._class_trust is not None:
+            with contextlib.suppress(Exception):
+                self._class_trust.demote(trusted, "falha com dano")
         if success:
             root = self._root()
             if not root._contaminated:
@@ -1415,6 +1529,7 @@ class PolicyEnforcementPoint:
                 return False
             if isinstance(decision, dict):
                 return await self._accept_edit(action, level, decision)
+            await self._learn(action, bool(decision))
             return bool(decision)
 
         level_label = f"LEVEL_{level}"
@@ -1428,7 +1543,8 @@ class PolicyEnforcementPoint:
         )
         result = self._confirm(prompt)
         if asyncio.iscoroutine(result):
-            return bool(await result)
+            result = await result
+        await self._learn(action, bool(result))
         return bool(result)
 
     async def _accept_edit(

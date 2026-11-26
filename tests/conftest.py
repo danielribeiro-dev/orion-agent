@@ -202,6 +202,8 @@ def _no_live_recall(monkeypatch: pytest.MonkeyPatch) -> None:
     # Mordomo da Memória (ADR-050) sem modelo: não consome o provider roteirizado nem a rede.
     # Testes do Mordomo injetam um modelo falso (``steward_model=``).
     monkeypatch.setenv("ORION_STEWARD_MODEL", "0")
+    # Cota (ADR-056): o daemon nunca lê o /api/v1/key real em teste; os testes ligam explicitamente.
+    monkeypatch.setenv("ORION_KEY_REFRESH", "0")
 
 
 @pytest.fixture(autouse=True)

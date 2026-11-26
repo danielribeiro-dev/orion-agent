@@ -73,7 +73,10 @@ class OutputRouter:
         desktop: DesktopNotifier | None = None,
         telegram: TelegramNotifier | None = None,
         clock: Callable[[], datetime] = _utcnow,
+        telegram_allow_presence: bool = False,
     ) -> None:
+        #: ADR-057: aprovação de PRESENÇA pelo Telegram só com opt-in (NUCLEAR nunca).
+        self.telegram_allow_presence = telegram_allow_presence
         self._inbox = inbox
         self._presence = presence
         self._clients = clients
@@ -87,6 +90,20 @@ class OutputRouter:
         if self._presence is None:
             return DEFAULT_DELIVERY
         return self._presence.decide(message, self._clock())
+
+    def _telegram_may_approve(self, message: OutgoingMessage) -> bool:
+        band = str(message.payload.get("band", ""))
+        if message.payload.get("nuclear") or band == "nuclear":
+            return False
+        return band != "presença" or self.telegram_allow_presence
+
+    def _for_telegram(self, message: OutgoingMessage) -> OutgoingMessage:
+        """Sem botões quando o Telegram não pode aprovar (Presença sem opt-in, Nuclear)."""
+        if not message.actions or self._telegram_may_approve(message):
+            return message
+        note = "Aprovação só no terminal (orion-agent attach) ou na notificação do desktop."
+        body = f"{message.body}\n\n{note}".strip()
+        return message.model_copy(update={"actions": [], "body": body})
 
     def _client_ready(self) -> bool:
         return self._clients is not None and self._clients.has_clients()
@@ -139,7 +156,7 @@ class OutputRouter:
             if (
                 self._telegram is not None
                 and wants_telegram
-                and await self._telegram.send(message, delivery) is not None
+                and await self._telegram.send(self._for_telegram(message), delivery) is not None
             ):
                 channels.append("telegram")
         return RouteResult(channels=channels, held_for_digest=False, delivery=delivery)
@@ -170,10 +187,12 @@ class OutputRouter:
                 tasks[asyncio.ensure_future(self._desktop.ask(message, delivery, ttl_s))] = (
                     "desktop"
                 )
-            if self._telegram is not None:
+            if self._telegram is not None and self._telegram_may_approve(message):
                 tasks[asyncio.ensure_future(self._telegram.ask(message, delivery, ttl_s))] = (
                     "telegram"
                 )
+            elif self._telegram is not None:
+                await self._telegram.send(self._for_telegram(message), delivery)
 
         async def _inbox_wait() -> str | None:
             item = await self._inbox.wait_resolution(message.id, ttl_s)

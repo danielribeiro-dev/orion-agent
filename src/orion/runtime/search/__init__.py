@@ -100,11 +100,10 @@ def build_chain(
         BraveSearch,
         DdgsSearch,
         DuckDuckGoHtmlSearch,
-        MonthlyCounter,
         SearxngSearch,
     )
 
-    brave_counter = counter if isinstance(counter, MonthlyCounter) else None
+    brave_counter = counter if hasattr(counter, "exhausted") and hasattr(counter, "add") else None
     available: dict[str, SearchProvider] = {
         "brave": BraveSearch(brave_key, transport=transport, counter=brave_counter),
         "ddgs": DdgsSearch(),

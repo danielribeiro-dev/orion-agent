@@ -5,7 +5,7 @@
 - **Repositório:** `orion-agent`
 - **Fase Atual:** Fase 5 (v0.5.0 Claude-Grade Agent) **EM ANDAMENTO** 🟡 (Sprint 0 concluída; v0.4.0 implementada, tags/merge pendentes)
 - **Linhas de Código em `src/`:** ~16.300 linhas de produção
-- **Testes:** 2783 coletados e verdes, cobertura global 93% em duas passadas; lab 37 cenários (medido em 26/11/2026 após a v0.5.4 Sprint 1) ✅
+- **Testes:** 2848 coletados e verdes, cobertura global 92% (harness de tela cheia à parte); lab 36/37 (cadência de stream falha também na linha de base) (medido em 26/11/2026 após a v0.5.4 Sprint 2) ✅
 
 ---
 
@@ -284,4 +284,14 @@ Especificação: `docs/planning/versions/v0.5.0/VERSION.md`. Voz e daemon de voz
 - [x] Brave com teto mensal (`search_usage.json`), 402 cai no `ddgs`
 - [x] HOME isolado nos testes e guarda do `audit.log` real (CA-06); defaults de caminho lidos na hora
 - [ ] Manual no GNOME (CA-04) e rodada real 2 com a Fase D (Senhor)
+
+### v0.5.4 Mãos Livres — Sprint 2: Canal, missões e confiança (26/11/2026) ✅
+- [x] Telegram de entrada: laço único de `getUpdates`, allowlist auditada, thread "telegram" da daily, `/status` `/pausar` `/retomar` `/hoje`, `sendPhoto`, Presença só com opt-in (CA-08)
+- [x] `RequestQuota` (`quota.db`): reservas por grupo, 20/min entre processos, `/api/v1/key` a cada 6 h, Brave e Places, `/doctor` e `/status` (CA-09)
+- [x] Missões duráveis: janela, checkpoint, pendência com botões que volta aprovada, carry-over, relatório, `/pausar` imediato, pré-condição >= 1000 (CA-10, CA-11)
+- [x] `Schedule.budget_usd` por disparo e `Schedule.agent`; `schedule_create(mission=...)`
+- [x] `import-environment` no `/daemon enable`; `/doctor` avisa o que falta
+- [x] Escopo `org` (`~/.orion/workspaces/<org>/`)
+- [x] Confiança por classe, oferta única, `/trust`, rebaixamento por recusa/`/undo`/falha, decaimento (CA-12)
+- [ ] Bot real, leitura real do `/api/v1/key` e rodada real 2 (Senhor)
 

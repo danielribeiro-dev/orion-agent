@@ -182,7 +182,23 @@ class TestBraveCap:  # CA-07
         tool.configure(order=["brave"], brave_monthly_cap=5, home=tmp_path)
         result = await tool.run(query="python")
         assert result.success and result.metadata["provider"] == "brave" and "via brave" in result.output
-        assert json.loads((tmp_path / "search_usage.json").read_text())["brave"] == 1
+        # Sprint 2 (ADR-056): a contagem mensal mora na RequestQuota; o JSON antigo é migrado uma vez.
+        from orion.gateway.quota import RequestQuota
+
+        assert RequestQuota(tmp_path / "quota.db").count_month("brave") == 1
+
+    async def test_tool_migrates_legacy_json_once(self, tmp_path: Path) -> None:
+        from datetime import UTC, datetime
+
+        from orion.gateway.quota import RequestQuota
+
+        month = datetime.now(UTC).strftime("%Y-%m")
+        (tmp_path / "search_usage.json").write_text(json.dumps({"month": month, "brave": 5}))
+        ok = httpx.MockTransport(lambda r: httpx.Response(200, json={"web": {"results": [{"title": "B", "url": "https://b.io"}]}}))
+        tool = WebSearchTool(transport=ok, home=tmp_path, env_reader=lambda: {"BRAVE_API_KEY": "k"})
+        tool.configure(order=["brave", "ddgs"], brave_monthly_cap=6, home=tmp_path)
+        assert (await tool.run(query="a")).metadata["provider"] == "brave"
+        assert RequestQuota(tmp_path / "quota.db").count_month("brave") == 6
 
 
 class TestIsolation:  # CA-06

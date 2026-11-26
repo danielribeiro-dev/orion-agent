@@ -58,7 +58,7 @@ class MemorizeTool:
                                        CODING_STANDARD, INFRASTRUCTURE, IDENTITY, DIRECTIVE).
         status      (str, optional)  — CONFIRMED | PROVISIONAL (INFERRED é aceito; padrão PROVISIONAL).
         confidence  (float, optional)— 0.0–1.0 (default: 0.5).
-        scope       (str, optional)  — global | project | device (padrão global).
+        scope       (str, optional)  — global | project | device | org (padrão global).
     """
 
     TOOL_NAME = "memorize"
@@ -79,14 +79,24 @@ class MemorizeTool:
             },
             "status": {"type": "string", "enum": ["CONFIRMED", "PROVISIONAL", "INFERRED"]},
             "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-            "scope": {"type": "string", "enum": ["global", "project", "device"]},
+            "scope": {
+                "type": "string",
+                "enum": ["global", "project", "device", "org"],
+                "description": "org = the business workspace this session is in (~/.orion/workspaces/<org>/).",
+            },
         },
         "required": ["key", "value", "category"],
     }
 
-    def __init__(self, facts_store: FactsStore, project: str | None = None) -> None:
+    def __init__(self, facts_store: FactsStore, project: str | None = None, org: str | None = None) -> None:
         self._store = facts_store
         self._project = project
+        self._org = org
+
+    def set_context(self, *, project: str | None, org: str | None) -> None:
+        """Projeto e org da sessão (escopos ``project`` e ``org``, ADR-060)."""
+        self._project = project
+        self._org = org
 
     def supports(self, name: str) -> bool:
         return name == self.TOOL_NAME
@@ -117,9 +127,15 @@ class MemorizeTool:
         try:
             scope = FactScope(scope_raw)
         except ValueError:
-            return RuntimeResult(success=False, error=f"Invalid scope '{scope_raw}'. Valid: global, project, device")
-        if scope == FactScope.ORG:
-            scope = FactScope.GLOBAL
+            return RuntimeResult(success=False, error=f"Invalid scope '{scope_raw}'. Valid: global, project, device, org")
+        if self._org and scope == FactScope.PROJECT:
+            scope = FactScope.ORG  # dentro do workspace da org, "projeto" é a org (ADR-060)
+        if scope == FactScope.ORG and not self._org:
+            return RuntimeResult(
+                success=False,
+                error="scope 'org' needs a session inside a business workspace (~/.orion/workspaces/<org>/).",
+            )
+        scope_ref = self._project if scope == FactScope.PROJECT else self._org if scope == FactScope.ORG else None
 
         fact = FactEntry(
             key=key,
@@ -129,7 +145,7 @@ class MemorizeTool:
             confidence=max(0.0, min(1.0, confidence)),
             source=FactSource.USER.value if status == FactStatus.CONFIRMED else FactSource.STEWARD.value,
             scope=scope,
-            scope_ref=self._project if scope == FactScope.PROJECT else None,
+            scope_ref=scope_ref,
         )
 
         try:

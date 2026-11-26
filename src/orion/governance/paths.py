@@ -20,7 +20,7 @@ PROTECTED_NAMES = frozenset(
 )
 # Segredos: o agente também não os LÊ (o conteúdo iria para o provedor).
 SECRET_NAMES = frozenset({".env", "anthropic_api_key", "openrouter_api_key"})
-_PROTECTED_PREFIXES = ("audit.", "trust")
+_PROTECTED_PREFIXES = ("audit.", "trust", "command_trust", "quota.", "missions.", "paused")
 _PROTECTED_DIRS = frozenset({"secrets"})
 
 #: Caminhos do Senhor que mudam login, chaves ou o que roda sozinho (ADR-046).

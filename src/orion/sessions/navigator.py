@@ -203,6 +203,33 @@ class SessionNavigator:
             seed=seed,
         )
 
+    def named_thread(self, title: str) -> SessionSwitch:
+        """Thread fixa da daily de hoje com *title* (ex.: "telegram", ADR-057): retoma ou cria."""
+        today = self.dailies.ensure().today
+        for record in self.index.children(today.id):
+            if record.kind == "thread" and record.title == title and not record.closed_at and not record.workspace:
+                history, turns = self._history(record.id)
+                return SessionSwitch(
+                    session_id=record.id,
+                    kind="thread",
+                    daily_id=today.id,
+                    parent_id=record.parent_id,
+                    history=history,
+                    notice=f"thread '{title}' retomada · {turns} pedido(s)",
+                )
+        record = self.index.register(
+            str(uuid.uuid4()), "thread", title=title, title_source="user", daily_id=today.id, parent_id=today.id
+        )
+        self._link(today.id, record, title)
+        return SessionSwitch(
+            session_id=record.id,
+            kind="thread",
+            daily_id=today.id,
+            parent_id=today.id,
+            history=[],
+            notice=f"thread '{title}' aberta",
+        )
+
     # ── Registro por turno ──
 
     def ensure_registered(

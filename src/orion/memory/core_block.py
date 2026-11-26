@@ -120,9 +120,12 @@ class CoreBlock:
         project: str | None = None,
         budget: int = CORE_TOKEN_BUDGET,
         extra_lines: Iterable[str] = (),
+        org: str | None = None,
     ) -> None:
         self._facts = facts
         self._project = project
+        #: Org do workspace de negócio (ADR-060): seus fatos só entram quando a sessão está nele.
+        self._org = org
         self._budget = budget
         self._extra = list(extra_lines)
         self._frozen: CoreSnapshot | None = None
@@ -165,8 +168,10 @@ class CoreBlock:
             logger.warning("CoreBlock: fatos indisponíveis (%s).", exc)
             return identity, directives, global_facts, project_facts
         for fact in confirmed:
-            in_project = fact.scope == FactScope.PROJECT and fact.scope_ref == self._project
-            if fact.scope == FactScope.PROJECT and not in_project:
+            in_project = (fact.scope == FactScope.PROJECT and fact.scope_ref == self._project) or (
+                fact.scope == FactScope.ORG and self._org is not None and fact.scope_ref == self._org
+            )
+            if fact.scope in (FactScope.PROJECT, FactScope.ORG) and not in_project:
                 continue
             key = IDENTITY_ALIASES.get(fact.key, fact.key)
             if key in IDENTITY_KEYS and fact.scope == FactScope.GLOBAL:
@@ -255,7 +260,8 @@ class CoreBlock:
         if chosen["global"]:
             lines += ["About the user and his world (CONFIRMED):", *(_line(f) for f in chosen["global"])]
         if chosen["project"]:
-            lines += [f"This project ({self._project}) (CONFIRMED):", *(_line(f) for f in chosen["project"])]
+            where = f"This organization ({self._org})" if self._org else f"This project ({self._project})"
+            lines += [f"{where} (CONFIRMED):", *(_line(f) for f in chosen["project"])]
         lines.append("</orion_core>")
         text = "\n".join(lines)
         if dropped:

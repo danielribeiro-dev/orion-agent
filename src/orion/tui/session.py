@@ -71,6 +71,7 @@ from orion.gateway.models import (
     ToolSpec,
 )
 from orion.gateway.providers.base import BaseLLMProvider
+from orion.gateway.quota import QuotaExhausted
 from orion.gateway.registry import ModelRegistry
 from orion.gateway.router import (
     ANTHROPIC_TIER_MODELS,
@@ -346,6 +347,11 @@ class AgentSession:
         )
         # Teto próprio do classificador (ADR-046) mesmo quando o Senhor sobrescreve o dicionário.
         self.budget.origin_budget_usd.setdefault(CLASSIFIER_ORIGIN, DEFAULT_CLASSIFIER_BUDGET_USD)
+        # ADR-056: requisições do OpenRouter free contadas por origem antes da rede.
+        self.quota = self._open_quota()
+        self.last_quota_error: str | None = None
+        #: Último ``TurnCheckpoint`` do engine (a missão grava no checkpoint do passo, ADR-055).
+        self.last_checkpoint: Any = None
         self.compactor = ContextCompactor()
         self.tracker = ChangeTracker()
         self.renderer: SessionSink = sink or RichSink(
@@ -391,6 +397,13 @@ class AgentSession:
         stage2 = os.environ.get("ORION_CLASSIFIER_MODEL", "1") != "0"
         self.classifier = RiskClassifier(ledger=trust_ledger, model=self._classifier_model if stage2 else None)
         self.pep.attach_classifier(self.classifier)
+        # ADR-061: confiança que aprende por classe; só o Senhor aceita a oferta.
+        self.class_trust = self._open_class_trust()
+        self.pep.attach_class_trust(
+            self.class_trust, project=None if self.workspace == Path.home().resolve() else self.workspace
+        )
+        self.pep.set_trust_offer(self._trust_offer)
+        self.reversibility.on_restore.append(self._undo_demotes_class)
         self.pep.set_user_messages(lambda: tuple(self._user_inputs))
         self.pep.session_id = self.session_id
         self.hooks = HookRunner(
@@ -413,6 +426,9 @@ class AgentSession:
         self._turn_images: list[dict[str, str]] = []
         self._setup_agents()
         self.runtime = self._build_runtime(scope)
+        memorize: Any = self.runtime.get_tool("memorize")
+        if memorize is not None and hasattr(memorize, "set_context"):
+            memorize.set_context(project=self.project_ref, org=self.org_ref)
         self.runtime.set_hooks(self.hooks)
         # ADR-054: o modelo sabe onde está (cwd, HOME, SO, sessão gráfica, data, modo).
         self.environment = SessionEnvironment(
@@ -512,6 +528,7 @@ class AgentSession:
             },
             session_id=lambda: self.session_id,
             policy=self.model_policy,
+            admit=lambda spec: self.admit_request(spec, self.origin),
         )
         self.agent_runner = AgentRunner(
             RunnerDeps(
@@ -849,10 +866,17 @@ class AgentSession:
         try:
             from orion.memory.core_block import CoreBlock
 
-            return CoreBlock(self.facts, project=self.project_ref)
+            return CoreBlock(self.facts, project=self.project_ref, org=self.org_ref)
         except Exception as exc:
             logger.warning("AgentSession: core da memória indisponível: %s", exc)
             return None
+
+    @property
+    def org_ref(self) -> str | None:
+        """Org do workspace de negócio (``~/.orion/workspaces/<org>/``, ADR-060)."""
+        from orion.memory.org import org_of
+
+        return org_of(self.workspace, self.home)
 
     @property
     def project_ref(self) -> str | None:
@@ -1238,6 +1262,7 @@ class AgentSession:
         spec, tier, routing = self._resolve_model()
         self.status_bar.model_name = spec.id
         self.budget.check(is_local_model=spec.provider == ProviderName.OLLAMA, origin=self.origin)
+        await self.admit_request(spec, self.origin)
         # Modelo leve só é "intencional" se o tier resolvido não é HEAVY; senão uma falha
         # externa do modelo de topo ativa SAFE_HOLDING (mutações bloqueadas).
         self.breaker.set_intentional_lite_mode(tier != ComplexityTier.HEAVY)
@@ -1547,6 +1572,7 @@ class AgentSession:
         tried: list[str] = []
         for spec in candidates:
             self.budget.check(is_local_model=spec.is_local, origin=origin)
+            await self.admit_request(spec, origin)
             extra = self._extra_params(spec)
             if spec.provider == ProviderName.OPENROUTER:
                 # Extração e classificação não precisam pensar: modelos de raciocínio (Nemotron
@@ -1669,6 +1695,63 @@ class AgentSession:
             return decision
         self._memory_signal("approved" if decision == "y" else "denied", subject)
         return decision == "y"
+
+    def _open_quota(self) -> Any:
+        """``RequestQuota`` em ``~/.orion/quota.db`` (ADR-056); None se o banco não abre."""
+        from orion.gateway.quota import open_quota
+
+        try:
+            return open_quota(self.home, self.settings.effective)
+        except (OSError, sqlite3.Error) as exc:
+            logger.warning("AgentSession: cota de requisições indisponível: %s", exc)
+            return None
+
+    async def admit_request(self, spec: Any, origin: str) -> None:
+        """Conta a requisição na cota antes da rede; ``QuotaExhausted`` sem saldo (ADR-056)."""
+        if self.quota is None or getattr(spec, "is_local", False):
+            return
+        provider = getattr(spec.provider, "value", spec.provider)
+        await self.quota.admit(origin, str(provider), spec.id)
+
+    def _open_class_trust(self) -> Any:
+        from orion.governance.trust_ledger import ClassTrust
+
+        try:
+            return ClassTrust(self.home / "command_trust.db")
+        except (OSError, sqlite3.Error) as exc:
+            logger.warning("AgentSession: placar de confiança indisponível: %s", exc)
+            return None
+
+    async def _trust_offer(self, offer: Any) -> bool | None:
+        """Oferta única "sempre permitir?" (ADR-061). Sem terminal: fica pendente em ``/trust``."""
+        if self.headless:
+            return None
+        from orion.tui.modal import ask_user_choice
+
+        question = (
+            f"Sempre permitir `{offer.signature}`? ({offer.approvals} aprovações em "
+            f"{len(offer.days)} dias, nenhuma recusa). Revogável em /trust."
+        )
+        options = [
+            {"label": "Sempre permitir", "description": "roda sem perguntar em ask e auto; /undo rebaixa"},
+            {"label": "Agora não", "description": "continua perguntando; não ofereço de novo"},
+        ]
+        self.renderer.pause()
+        try:
+            answer = await ask_user_choice(self.console, question, options)
+        finally:
+            self.renderer.resume()
+        if not answer:
+            return None
+        return answer[0] == "Sempre permitir"
+
+    def _undo_demotes_class(self, snap: Any) -> None:
+        """``/undo`` de uma ação rebaixa a classe dela (ADR-061)."""
+        if self.class_trust is None or not snap.command:
+            return
+        project = None if self.workspace == Path.home().resolve() else self.workspace
+        for sig in self.class_trust.demote_command(snap.command, "/undo", project=project):
+            self._presence_notice(f"Confiança em `{sig}` rebaixada pelo /undo: volto a perguntar.")
 
     def _open_trust_ledger(self) -> Any:
         """Command Trust Ledger da sessão (ADR-017 ligado pela v0.5.3); None se indisponível."""
@@ -1811,6 +1894,7 @@ class AgentSession:
             prepare_messages=self.autocompact,
             on_message=self._on_engine_message,
             environment=self.environment,
+            on_checkpoint=self._on_checkpoint,
         )
         self.status_bar.is_busy = True
         await self._log_timeline("user", "user", text)
@@ -1840,6 +1924,11 @@ class AgentSession:
         except BudgetExceededError as exc:
             self._discard_turn()
             self.renderer.error(f"Orçamento diário atingido: {exc}")
+            return None
+        except QuotaExhausted as exc:
+            self._discard_turn()
+            self.last_quota_error = str(exc)
+            self.renderer.error(f"Cota de requisições: {exc}. Veja /doctor.")
             return None
         except Exception as exc:
             logger.exception("AgentSession: falha no turno")
@@ -1890,8 +1979,11 @@ class AgentSession:
             logger.warning("AgentSession: memória viva indisponível: %s", exc)
             return None
         live.session_id = self.session_id
+        live.set_org(self.org_ref)
         if hasattr(self.recall, "project"):
             self.recall.project = self.project_ref
+        if hasattr(self.recall, "org"):
+            self.recall.org = self.org_ref
         return live
 
     def _steward_candidates(self) -> list[ModelSpec]:
@@ -2186,6 +2278,15 @@ class AgentSession:
             return ""
         return self._apply_switch(switch) if switch is not None else ""
 
+    def _on_checkpoint(self, checkpoint: Any) -> None:
+        self.last_checkpoint = checkpoint
+
+    def attach_named_thread(self, title: str) -> str:
+        """Conversa numa thread fixa da daily (``telegram``, ADR-057)."""
+        if self.nav is None:
+            return ""
+        return self._apply_switch(self.nav.named_thread(title))
+
     def _attach_daily(self, echo: str = "") -> str:
         """TUI em ``~``, ``--daily``, daemon e voz: a conversa é a daily do dia."""
         assert self.nav is not None
@@ -2457,6 +2558,7 @@ class AgentSession:
             return ""
         spec = self.registry.require(self.router.tier_model(ComplexityTier.FAST))
         self.budget.check(is_local_model=spec.provider == ProviderName.OLLAMA)
+        await self.admit_request(spec, self.origin)
         prompt = SUMMARY_PROMPT + (f"\nDê ênfase a: {focus}" if focus else "")
         request = LLMRequest(
             model=spec.id,

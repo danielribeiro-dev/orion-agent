@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import getpass
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -17,6 +18,8 @@ from typing import Any, Protocol
 from pydantic import BaseModel
 
 UNIT_NAME = "orion-daemon.service"
+#: Variáveis da sessão gráfica que o daemon precisa para abrir apps e tirar screenshot.
+GRAPHIC_ENV = ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")
 DOCS_URL = "https://github.com/danielribeiro-dev/orion-agent"
 
 
@@ -126,6 +129,7 @@ class ServiceManager:
         if not self.unit_path.exists():
             await self.install()
         await self._systemctl("enable", UNIT_NAME)
+        await self.import_graphic_env()
         if boot:
             await self._run(["loginctl", "enable-linger", self._user])
             self._marker.parent.mkdir(parents=True, exist_ok=True)
@@ -139,6 +143,27 @@ class ServiceManager:
         if self._marker.exists():
             await self._run(["loginctl", "disable-linger", self._user])
             self._marker.unlink()
+
+    async def import_graphic_env(self) -> list[str]:
+        """``systemctl --user import-environment`` das variáveis gráficas presentes agora."""
+        present = [name for name in GRAPHIC_ENV if os.environ.get(name)]
+        if present:
+            await self._systemctl("import-environment", *present, check=False)
+        return present
+
+    async def missing_graphic_env(self) -> list[str]:
+        """Variáveis gráficas que o gerenciador do usuário não tem (o ``/doctor`` avisa).
+
+        Basta um de ``DISPLAY``/``WAYLAND_DISPLAY``.
+        """
+        result = await self._systemctl("show-environment", check=False)
+        if result.returncode != 0:
+            return list(GRAPHIC_ENV)
+        names = {line.split("=", 1)[0] for line in result.stdout.splitlines() if "=" in line}
+        missing = [n for n in ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR") if n not in names]
+        if not names & {"DISPLAY", "WAYLAND_DISPLAY"}:
+            missing.insert(0, "DISPLAY/WAYLAND_DISPLAY")
+        return missing
 
     async def start(self) -> None:
         await self._systemctl("start", UNIT_NAME)

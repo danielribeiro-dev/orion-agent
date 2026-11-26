@@ -220,6 +220,8 @@ class ReversibilityEngine:
         self.total_cap = total_cap
         self.retention_s = retention_s
         self._clock = clock
+        #: Chamados depois de um ``/undo`` bem-sucedido (ADR-061: o ``/undo`` rebaixa a classe).
+        self.on_restore: list[Callable[[Snapshot], None]] = []
 
     # ── Plano ───────────────────────────────────────────────────────────
 
@@ -445,6 +447,11 @@ class ReversibilityEngine:
             self._restore_git(ref, result)
         snap.restored = True
         self._write_manifest(snap)
+        for hook in list(self.on_restore):
+            try:
+                hook(snap)
+            except Exception:  # noqa: BLE001 - um ouvinte quebrado nunca desfaz o undo
+                logger.warning("reversibilidade: ouvinte do undo falhou", exc_info=True)
         return result
 
     @staticmethod

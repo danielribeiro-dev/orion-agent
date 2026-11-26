@@ -274,7 +274,7 @@ def make_daemon(
     daemon = OrionDaemon(
         env["home"],
         settings=DaemonSettings(
-            notifications=NotifySettings(desktop=False),
+            notifications=settings.pop("notifications", NotifySettings(desktop=False)),
             pressure=PressureSettings(min_dwell_s=0.0),
             **settings,
         ),

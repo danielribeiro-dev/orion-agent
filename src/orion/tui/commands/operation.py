@@ -132,6 +132,8 @@ class DoctorCommand(BaseSlashCommand):
         checks.extend(_freedom_checks(session.home))
         checks.extend(_governance_checks(session))
         checks.extend(_model_checks(session))
+        checks.extend(_quota_checks(session))
+        checks.extend(await _daemon_env_checks(session))
         from orion.install import diagnose
 
         checks.extend(diagnose())
@@ -148,6 +150,40 @@ class DoctorCommand(BaseSlashCommand):
             )
         context.console.print(orion_panel(table, brand_title("Diagnóstico do Ambiente")))
         return CommandResult(success=all(ok for _, ok, _ in checks), data=checks)
+
+
+def _quota_checks(session: Any) -> list[tuple[str, bool, str]]:
+    """Cota de requisições por origem (ADR-056)."""
+    quota = getattr(session, "quota", None)
+    if quota is None:
+        return []
+    try:
+        snap = quota.snapshot()
+    except Exception as exc:  # noqa: BLE001
+        return [("Cota de requisições", False, f"indisponível: {exc}")]
+    lines = snap.lines()
+    ok = snap.used < snap.limit
+    out = [("Cota (OpenRouter free)", ok, " · ".join(lines[:2]))]
+    out += [("", True, line) for line in lines[2:]]
+    if not snap.limit_known:
+        out.append(("Teto diário", False, "não lido: o daemon lê /api/v1/key; a missão só liga com >= 1000"))
+    return out
+
+
+async def _daemon_env_checks(session: Any) -> list[tuple[str, bool, str]]:
+    """Ambiente gráfico na unit do daemon (launch_app/screenshot pelo daemon, Sprint 2)."""
+    from orion.daemon.service import ServiceManager
+
+    try:
+        manager = ServiceManager(home=session.home)
+        if not manager.unit_path.exists():
+            return []
+        missing = await manager.missing_graphic_env()
+    except Exception as exc:  # noqa: BLE001
+        return [("Daemon: ambiente gráfico", False, f"indisponível: {exc}")]
+    if missing:
+        return [("Daemon: ambiente gráfico", False, f"faltam {', '.join(missing)}; rode /daemon enable de novo numa sessão gráfica")]
+    return [("Daemon: ambiente gráfico", True, "DISPLAY/WAYLAND, D-Bus e XDG_RUNTIME_DIR importados")]
 
 
 _LINK_LABEL = {

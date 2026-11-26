@@ -93,6 +93,9 @@ class LiveMemory:
     def set_project(self, project: str | None) -> None:
         self.steward.project = project
 
+    def set_org(self, org: str | None) -> None:
+        self.steward.org = org
+
     def _signal(self, kind: str, subject: str, detail: str = "") -> None:
         if self.signals is None or not self.enabled:
             return
@@ -268,7 +271,7 @@ class LiveMemory:
             trigger = (fact.trigger or "").strip()
             if not trigger:
                 continue  # permanente: já está no core
-            if fact.scope_ref and fact.scope_ref != self.steward.project:
+            if fact.scope_ref and fact.scope_ref not in (self.steward.project, self.steward.org):
                 continue
             if trigger.startswith("~"):
                 topic = {w for w in _fold(trigger[1:]).split() if len(w) >= 3}

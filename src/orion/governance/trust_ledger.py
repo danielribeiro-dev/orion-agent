@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 import shlex
 import sqlite3
@@ -36,6 +37,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -640,3 +642,271 @@ class CommandTrustLedger:
                 raise
             finally:
                 conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Confiança que aprende (ADR-061, v0.5.4 Sprint 2)
+# ---------------------------------------------------------------------------
+
+#: Aprovações seguidas (sem recusa nem ``/undo``) até a oferta "sempre permitir".
+TRUST_MIN_APPROVALS = 5
+#: Dias distintos mínimos entre essas aprovações.
+TRUST_MIN_DAYS = 2
+#: Sem uso por esse tempo, a classe confiável decai e volta a perguntar.
+TRUST_DECAY_DAYS = 60
+
+TrustStatus = str  # "learning" | "offered" | "declined" | "trusted"
+
+_NUMBER = re.compile(r"^[+-]?\d+(?:[.,]\d+)?[kKmMgG%]?$")
+
+
+def _path_shape(token: str, *, home: Path, project: Path | None) -> str | None:
+    """``<projeto>``, ``<home>`` ou ``<sistema>`` se *token* parece caminho; senão None."""
+    if not token or not (token.startswith(("/", "~", "./", "../")) or "/" in token or token in (".", "..")):
+        return None
+    raw = token.replace("$HOME", str(home)).replace("${HOME}", str(home))
+    try:
+        path = Path(raw).expanduser()
+        if not path.is_absolute():
+            path = (project or home) / path
+        resolved = Path(os.path.normpath(path))
+    except (OSError, ValueError):
+        return "<sistema>"
+    if project is not None and project != home and resolved.is_relative_to(project):
+        return "<projeto>"
+    if resolved.is_relative_to(home):
+        return "<home>"
+    return "<sistema>"
+
+
+def class_signature(command: str, *, home: Path | None = None, project: Path | None = None) -> str | None:
+    """Assinatura da classe de um comando (ADR-061): programa + subcomando + forma dos argumentos.
+
+    Caminhos viram ``<projeto>``/``<home>``/``<sistema>``; números e nomes viram ``*``; flags ficam
+    (``--x=valor`` vira ``--x=*``). Interpretadores mantêm o literal (cada script é uma classe).
+    None quando o comando nunca pode ser aprendido (composto, destrutivo, ``sudo``...).
+    """
+    if not CommandCanonicalizer.is_trustable(command):
+        return None
+    try:
+        tokens = shlex.split(command.strip())
+    except ValueError:
+        return None
+    if not tokens:
+        return None
+    home = (home or Path.home()).resolve()
+    project = project.resolve() if project is not None else None
+    program = Path(tokens[0]).name.lower()
+    if program in _INTERPRETERS:
+        return " ".join([program, *tokens[1:]])
+    rest = tokens[1:]
+    sub = ""
+    flags: list[str] = []
+    shapes: list[str] = []
+    for token in rest:
+        if token.startswith("-") and len(token) > 1:
+            flag = token.split("=", 1)[0].lower()
+            flags.append(f"{flag}=*" if "=" in token else flag)
+            continue
+        shape = _path_shape(token, home=home, project=project)
+        if shape is None and not sub and not shapes and re.fullmatch(r"[a-z][a-z0-9_-]*", token):
+            sub = token.lower()
+            continue
+        if shape is None:
+            shape = "#" if _NUMBER.match(token) else "*"
+        if not shapes or shapes[-1] != shape:
+            shapes.append(shape)
+    parts = [program, *([sub] if sub else []), *sorted(set(flags)), *shapes]
+    return " ".join(parts)
+
+
+class TrustClass(BaseModel):
+    """Placar de uma classe de comando (ADR-061)."""
+
+    signature: str
+    example: str = ""
+    approvals: int = 0
+    refusals: int = 0
+    days: list[str] = Field(default_factory=list)
+    status: TrustStatus = "learning"
+    first_at: str = ""
+    last_at: str = ""
+    last_used_at: str = ""
+    offered_at: str = ""
+    promoted_at: str = ""
+    note: str = ""
+
+    @property
+    def trusted(self) -> bool:
+        return self.status == "trusted"
+
+    @property
+    def offer_due(self) -> bool:
+        return (
+            self.status == "learning"
+            and self.approvals >= TRUST_MIN_APPROVALS
+            and len(self.days) >= TRUST_MIN_DAYS
+            and self.refusals == 0
+        )
+
+    def describe(self) -> str:
+        if self.status == "trusted":
+            return f"confiável desde {self.promoted_at[:10]}"
+        if self.status == "offered":
+            return f"oferta pendente ({self.approvals} aprovações em {len(self.days)} dias)"
+        if self.status == "declined":
+            return "oferta recusada"
+        tail = f"; {self.note}" if self.note else ""
+        return f"aprendendo: {self.approvals}/{TRUST_MIN_APPROVALS} aprovações, {len(self.days)}/{TRUST_MIN_DAYS} dias{tail}"
+
+
+_TRUST_SCHEMA = """
+CREATE TABLE IF NOT EXISTS trust_class (
+    signature TEXT PRIMARY KEY,
+    data TEXT NOT NULL
+);
+"""
+
+
+class ClassTrust:
+    """Confiança por classe no mesmo ``command_trust.db`` (estado protegido do ORION).
+
+    Só o Senhor promove (aceitando a oferta); o ORION nunca sobe a própria permissão. Uma
+    recusa, um ``/undo`` ou uma falha com dano rebaixa e zera a sequência; 60 dias sem uso decaem.
+    """
+
+    def __init__(self, db_path: Path | None = None, *, clock: Any = None) -> None:
+        self._db_path = db_path or _default_db_path()
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._clock = clock or (lambda: datetime.now(UTC))
+        with self._connect() as conn:
+            conn.executescript(_TRUST_SCHEMA)
+
+    @contextmanager
+    def _connect(self) -> Generator[sqlite3.Connection, None, None]:
+        with self._lock:
+            conn = sqlite3.connect(str(self._db_path))
+            conn.execute("PRAGMA journal_mode=WAL")
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+
+    def get(self, signature: str) -> TrustClass | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT data FROM trust_class WHERE signature = ?", (signature,)).fetchone()
+        return TrustClass.model_validate_json(row[0]) if row else None
+
+    def _put(self, tc: TrustClass) -> TrustClass:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO trust_class (signature, data) VALUES (?, ?)",
+                (tc.signature, tc.model_dump_json()),
+            )
+        return tc
+
+    def classes(self) -> list[TrustClass]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT data FROM trust_class").fetchall()
+        order = {"trusted": 0, "offered": 1, "learning": 2, "declined": 3}
+        items = [TrustClass.model_validate_json(r[0]) for r in rows]
+        return sorted(items, key=lambda t: (order.get(t.status, 9), -t.approvals, t.signature))
+
+    def record(self, signature: str, *, approved: bool, example: str = "") -> TrustClass:
+        """Soma uma decisão do Senhor (TUI, Telegram, Inbox) no placar da classe."""
+        now = self._clock()
+        tc = self.get(signature) or TrustClass(signature=signature, first_at=now.isoformat())
+        tc.example = (example or tc.example)[:300]
+        tc.last_at = now.isoformat()
+        if approved:
+            tc.approvals += 1
+            day = now.date().isoformat()
+            if day not in tc.days:
+                tc.days = [*tc.days, day][-30:]
+            return self._put(tc)
+        tc.refusals += 1
+        return self._put(self._reset(tc, "recusa"))
+
+    @staticmethod
+    def _reset(tc: TrustClass, reason: str) -> TrustClass:
+        tc.status = "learning"
+        tc.approvals = 0
+        tc.refusals = 0
+        tc.days = []
+        tc.promoted_at = ""
+        tc.offered_at = ""
+        tc.note = f"rebaixada: {reason}"
+        return tc
+
+    def mark_offered(self, signature: str) -> TrustClass | None:
+        tc = self.get(signature)
+        if tc is None:
+            return None
+        tc.status = "offered"
+        tc.offered_at = self._clock().isoformat()
+        return self._put(tc)
+
+    def accept(self, signature: str) -> TrustClass | None:
+        """Só o Senhor chama (oferta aceita ou ``/trust accept``)."""
+        tc = self.get(signature)
+        if tc is None:
+            return None
+        now = self._clock().isoformat()
+        tc.status = "trusted"
+        tc.promoted_at = now
+        tc.last_used_at = now
+        tc.note = ""
+        return self._put(tc)
+
+    def decline(self, signature: str) -> TrustClass | None:
+        tc = self.get(signature)
+        if tc is None:
+            return None
+        tc.status = "declined"
+        return self._put(tc)
+
+    def demote(self, signature: str, reason: str) -> bool:
+        tc = self.get(signature)
+        if tc is None:
+            return False
+        was = tc.status
+        self._put(self._reset(tc, reason))
+        return was in ("trusted", "offered") or tc.approvals > 0
+
+    def revoke(self, signature: str) -> bool:
+        with self._connect() as conn:
+            return conn.execute("DELETE FROM trust_class WHERE signature = ?", (signature,)).rowcount > 0
+
+    def is_trusted(self, signature: str) -> bool:
+        """Confiável e usada nos últimos 60 dias (senão decai e volta a perguntar)."""
+        tc = self.get(signature)
+        if tc is None or tc.status != "trusted":
+            return False
+        try:
+            last = datetime.fromisoformat(tc.last_used_at or tc.promoted_at)
+        except ValueError:
+            last = None
+        if last is None or (self._clock() - last).days >= TRUST_DECAY_DAYS:
+            self._put(self._reset(tc, f"{TRUST_DECAY_DAYS} dias sem uso"))
+            return False
+        return True
+
+    def touch(self, signature: str) -> None:
+        tc = self.get(signature)
+        if tc is not None:
+            tc.last_used_at = self._clock().isoformat()
+            self._put(tc)
+
+    def demote_command(self, command: str, reason: str, *, home: Path | None = None, project: Path | None = None) -> list[str]:
+        """``/undo`` de uma ação: rebaixa a classe (com e sem o escopo do projeto)."""
+        demoted: list[str] = []
+        for proj in {project, None}:
+            sig = class_signature(command, home=home, project=proj)
+            if sig and sig not in demoted and self.demote(sig, reason):
+                demoted.append(sig)
+        return demoted

@@ -157,6 +157,8 @@ class AutoRecall:
         self.last_refs: list[str] = []
         """Ids do que o último recall trouxe (o transcript guarda só isto, M-07)."""
         self.project: str | None = None
+        #: Org do workspace de negócio (ADR-060).
+        self.org: str | None = None
         """Escopo ``project`` dos fatos (os de outros projetos ficam de fora)."""
 
     @property
@@ -202,7 +204,7 @@ class AutoRecall:
         """Fatos vigentes por FTS5 (ADR-050 §6), fora os que já estão no core."""
         if self._facts is None:
             return []
-        scope_refs = (self.project,) if self.project else ()
+        scope_refs = tuple(r for r in (self.project, self.org) if r)
         lines: list[str] = []
         used = 0
         for fact in self._facts.search_text(query, limit=20, scope_refs=scope_refs):

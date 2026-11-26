@@ -14,7 +14,7 @@ ledger (com ``origin`` e ``agent_id``) e o ``on_usage`` do chamador.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -194,8 +194,11 @@ class AgentGateway:
         profiles: Callable[[], dict[str, str]],
         session_id: Callable[[], str],
         policy: ModelPolicy | None = None,
+        admit: Callable[[ModelSpec], Awaitable[None]] | None = None,
     ) -> None:
         self._policy = policy
+        #: Cota de requisições da sessão-mãe (ADR-056): conta no grupo da origem da sessão.
+        self._admit = admit
         self._registry = registry
         self._router = router
         self._provider_factory = provider_factory
@@ -316,6 +319,8 @@ class AgentGateway:
             if self._budget is not None:
                 # Teto diário global: levanta BudgetExceededError (o runner a converte em parcial).
                 self._budget.check(is_local_model=spec.is_local, origin=origin)
+            if self._admit is not None:
+                await self._admit(spec)
             request, wire = build_llm_request(
                 spec,
                 tier,

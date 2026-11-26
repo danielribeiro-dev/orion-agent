@@ -142,6 +142,8 @@ def merge(layers: list[Settings]) -> Settings:
             ui=_merge_model(result.ui, layer.ui),
             web=_merge_model(result.web, layer.web),
             memory=_merge_model(result.memory, layer.memory),
+            quota=_merge_model(result.quota, layer.quota),
+            missions=_merge_model(result.missions, layer.missions),
         )
     return result
 

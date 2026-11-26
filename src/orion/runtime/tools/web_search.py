@@ -97,15 +97,32 @@ class WebSearchTool(BaseTool):
     def _current_chain(self) -> SearchChain:
         if self._chain is not None:
             return self._chain
-        from orion.runtime.search.providers import MonthlyCounter
-
         return build_chain(
             brave_key=self._brave_key(),
             searxng_url=self._searxng_url,
             order=self._order,
             transport=self._transport,
-            counter=MonthlyCounter(self._home or Path.home() / ".orion", cap=self._brave_cap),
+            counter=self._brave_counter(),
         )
+
+    def _brave_counter(self) -> Any:
+        """Contagem mensal da Brave na ``RequestQuota`` (ADR-056); reserva: o JSON da Sprint 1."""
+        cached = getattr(self, "_counter_cache", None)
+        if cached is not None:
+            return cached
+        from orion.runtime.search.providers import MonthlyCounter
+
+        home = self._home or Path.home() / ".orion"
+        legacy = MonthlyCounter(home, cap=self._brave_cap)
+        try:
+            from orion.gateway.quota import QuotaMonthlyCounter, RequestQuota
+
+            quota = RequestQuota(home / "quota.db", brave_monthly_cap=self._brave_cap)
+        except Exception:  # noqa: BLE001 - banco indisponível: o contador antigo segue valendo
+            return legacy
+        quota.import_month("brave", legacy.used())
+        self._counter_cache = QuotaMonthlyCounter(quota, "brave", self._brave_cap)
+        return self._counter_cache
 
     async def run(
         self,

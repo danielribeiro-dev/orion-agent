@@ -62,7 +62,7 @@ class StewardOp(BaseModel):
     op: OpName
     key: str = ""
     value: str = ""
-    scope: Literal["global", "project", "device"] = "global"
+    scope: Literal["global", "project", "device", "org"] = "global"
     category: str = ""
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     evidence_refs: list[str] = Field(default_factory=list)
@@ -208,6 +208,8 @@ class MemorySteward:
         self.facts = facts
         self._model = model
         self.project = project
+        #: Org do workspace de negócio da sessão (ADR-060): fatos de projeto viram ``org``.
+        self.org: str | None = None
         self._core = core
         self._signals = signals
         self._detector = detector or SalienceDetector()
@@ -271,7 +273,7 @@ class MemorySteward:
                 for s in signals
             ]
         query = " ".join(i.text for i in items if i.kind in ("user_msg", "tool_obs"))
-        refs = (self.project,) if self.project else ()
+        refs = tuple(r for r in (self.project, self.org) if r)
         neighbors = self.facts.search_text(query, limit=MAX_NEIGHBORS, scope_refs=refs) if query else []
         return StewardDelta(items=items, neighbors=neighbors, core=self._core(), project=self.project)
 
@@ -321,6 +323,11 @@ class MemorySteward:
         for op in ops:
             if op.op == "NOOP":
                 continue
+            if self.org and op.scope == "project":
+                op = op.model_copy(update={"scope": "org"})  # no workspace da org, projeto = org
+            if op.scope == "org" and not self.org:
+                report.rejected += 1  # fato de negócio fora do workspace nunca vira global
+                continue
             if op.scope == "project" and not self.project:
                 op = op.model_copy(update={"scope": "global"})  # em ``~`` não há projeto
             if not op.key or (op.op != "CONFIRM" and not op.value.strip()):
@@ -339,6 +346,8 @@ class MemorySteward:
         return report
 
     def _scope(self, op: StewardOp) -> tuple[FactScope, str | None]:
+        if op.scope == "org" and self.org:
+            return FactScope.ORG, self.org
         if op.scope == "project" and self.project:
             return FactScope.PROJECT, self.project
         if op.scope == "device":
@@ -404,7 +413,7 @@ class MemorySteward:
 def _default_category(op: StewardOp) -> str:
     if op.key.startswith("user."):
         return FactCategory.IDENTITY.value
-    if op.scope == "project":
+    if op.scope in ("project", "org"):
         return FactCategory.PROJECT_ARCHITECTURE.value
     if op.scope == "device":
         return FactCategory.INFRASTRUCTURE.value

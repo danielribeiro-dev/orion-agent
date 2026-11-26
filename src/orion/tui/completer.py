@@ -183,6 +183,12 @@ OFFICIAL_SLASH_COMMANDS: list[SlashCommandInfo] = [
         category="operation",
     ),
     SlashCommandInfo(
+        "/trust",
+        "Confiança aprendida por classe: listar, aceitar oferta, revogar",
+        icon="❯",
+        category="operation",
+    ),
+    SlashCommandInfo(
         "/undo",
         "Reverter últimas alterações ou turno anterior",
         icon="❯",

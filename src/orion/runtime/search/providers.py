@@ -65,7 +65,8 @@ class MonthlyCounter:
     """Buscas pagas por mês (UTC) em ``~/.orion/search_usage.json`` (ADR-054/056).
 
     Conta toda requisição enviada (a Brave cobra tentativas que chegam a ela). Sobrevive a
-    reinício e vira no mês seguinte. A ``RequestQuota`` da Sprint 2 absorve este contador.
+    reinício e vira no mês seguinte. Desde a Sprint 2 o ``web_search`` usa a ``RequestQuota`` (``QuotaMonthlyCounter``), que migra
+    o mês corrente deste arquivo uma vez.
     """
 
     def __init__(self, home: Path, provider: str = "brave", cap: int = DEFAULT_BRAVE_MONTHLY_CAP, clock: Any = None) -> None:
@@ -115,7 +116,7 @@ class BraveSearch:
 
     name = "brave"
 
-    def __init__(self, api_key: str | None, transport: Any = None, counter: MonthlyCounter | None = None) -> None:
+    def __init__(self, api_key: str | None, transport: Any = None, counter: Any = None) -> None:
         self._key = (api_key or "").strip()
         self._transport = transport
         self._counter = counter

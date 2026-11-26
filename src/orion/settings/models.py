@@ -149,6 +149,10 @@ class NotifySettings(BaseModel):
     telegram_chat_id: int | None = None
     #: Validade de uma aprovação remota; expirada vale como negada.
     approval_ttl_s: int = Field(default=600, ge=30, le=86_400)
+    #: Texto do ``telegram_chat_id`` vira prompt (ADR-057). Desligar mantém só saída e botões.
+    telegram_inbound: bool = True
+    #: Aprovação de PRESENÇA pelo Telegram (ADR-057). NUCLEAR nunca, com qualquer valor.
+    telegram_allow_presence: bool = False
 
 
 class PressureSettings(BaseModel):
@@ -209,6 +213,37 @@ class WebSettings(BaseModel):
         return bool(self.model_fields_set)
 
 
+class QuotaSettings(BaseModel):
+    """Cota de requisições do OpenRouter free (ADR-056)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    reserves: dict[str, int] = Field(
+        default_factory=lambda: {"interactive": 300, "mission": 600, "background": 100}
+    )
+    per_minute: int = Field(default=20, ge=1, le=1000)
+    fallback_limit: int = Field(default=1000, ge=1, le=1_000_000)
+    """Teto diário usado enquanto o ``/api/v1/key`` não foi lido (a missão não liga sem a leitura)."""
+    places_daily_cap: int = Field(default=0, ge=0, le=100_000)
+    """Requisições/dia ao Google Places (0 = desligado; Sprint 4A)."""
+
+    def is_set(self) -> bool:
+        return bool(self.model_fields_set)
+
+
+class MissionsSettings(BaseModel):
+    """Missões duráveis (ADR-055)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    allow_low_quota: bool = False
+    """Liga a missão mesmo com teto diário lido < 1000 (ou não lido)."""
+    min_daily_limit: int = Field(default=1000, ge=1)
+
+    def is_set(self) -> bool:
+        return bool(self.model_fields_set)
+
+
 class MemorySettings(BaseModel):
     """Memória e sessões (ADR-051): hora local em que a daily vira."""
 
@@ -246,6 +281,8 @@ class Settings(BaseModel):
     ui: UiSettings = Field(default_factory=UiSettings)
     web: WebSettings = Field(default_factory=WebSettings)
     memory: MemorySettings = Field(default_factory=MemorySettings)
+    quota: QuotaSettings = Field(default_factory=QuotaSettings)
+    missions: MissionsSettings = Field(default_factory=MissionsSettings)
 
     def has_risky_content(self) -> bool:
         """Verdadeiro se a camada traz algo que executa código ou afrouxa o PEP."""
@@ -259,6 +296,8 @@ class Settings(BaseModel):
             or self.agents.is_set()
             or self.models.is_set()
             or self.web.is_set()
+            or self.quota.is_set()
+            or self.missions.is_set()
         )
 
     def restricted(self) -> Settings:

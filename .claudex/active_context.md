@@ -1,12 +1,18 @@
 # O.R.I.O.N — Active Context (Memória de Sessão de Desenvolvimento)
 
-> **Data de Atualização:** 26/11/2026 (v0.5.4 Sprint 1 implementada)  
-> **Status Atual:** **v0.5.4 "Mãos Livres" (emergência)** — Sprint 1 (autonomia) implementada em 26/11/2026; falta o Senhor rodar o manual no GNOME e a rodada real 2 (com a Fase D nova). 2783 testes, cobertura 93% (duas passadas), lab 37 cenários.  
-> **Fase Ativa:** v0.5.4 — próximo: o Senhor roda `docs/planning/versions/v0.5.3/rodada-real-2.md` (Fases A a D); depois o comando "iniciar Sprint 2 da v0.5.4" em sessão própria.  
-> **Branch Ativo:** `feat/v0.5.4-maos-livres` (criada de `feat/v0.5.3-memoria-viva`, sem push). Sem tag até a versão fechar.  
+> **Data de Atualização:** 26/11/2026 (v0.5.4 Sprint 2 implementada)  
+> **Status Atual:** **v0.5.4 "Mãos Livres" (emergência)** — Sprints 1 e 2 implementadas em 26/11/2026; a Sprint 2 rodou por comando do Senhor antes da rodada real 2, que segue pendente (agora com Telegram e cota no roteiro). 2848 testes coletados, lab 37 cenários.  
+> **Fase Ativa:** v0.5.4 — próximo: o Senhor liga o bot real e roda `docs/planning/versions/v0.5.3/rodada-real-2.md` (Fases A a D); depois "iniciar Sprint 3" ou "iniciar Sprint 4A" (a 4A não depende da 3) em sessão própria.  
+> **Branch Ativo:** `feat/v0.5.4-maos-livres` (sem push). Sem tag até a versão fechar.  
 > **Regra Suprema:** Nenhuma linha de código em `src/` é escrita sem o comando explícito de início da Sprint correspondente (Doc-First).
 
 ---
+
+## v0.5.4 Sprint 2 (26/11/2026): implementada
+Registro e desvios em `docs/planning/versions/v0.5.4/sprints/sprint-2.md`. Entregue: `gateway/quota.py` (`RequestQuota`, `~/.orion/quota.db`, grupos interativo/missão/fundo, 20/min entre processos, `/api/v1/key` a cada 6 h, Brave e Places), `daemon/missions.py` + `mission_port.py` (`~/.orion/missions.db`, janela, checkpoint por passo, pendência com botões que volta aprovada, carry-over, relatório no Telegram, pré-condição teto >= 1000), Telegram de entrada (laço único de `getUpdates`, thread "telegram" da daily, `/status` `/pausar` `/retomar` `/hoje`, `sendPhoto`, Presença só com `telegram_allow_presence`), `governance/pause.py`, escopo `org` (`memory/org.py`), confiança por classe (`ClassTrust`, `class_signature`, `/trust`, `/undo` rebaixa por `ReversibilityEngine.on_restore`), `import-environment` no `/daemon enable`, `/doctor` com cota e ambiente gráfico.
+**Ganchos para a Sprint 3:** `PauseSwitch` (o OutboundGate checa antes de cada envio), `RequestQuota.record/take_places`, `ClassTrust` (autoextensão: classe confiável + allowlist), `OutputRouter._telegram_may_approve` (EXTERNA nunca pelo Telegram sem gate), `Schedule.mission_id` (missão diária da 4A).
+**Pegadinhas:** testes nunca leem o `/api/v1/key` (`ORION_KEY_REFRESH=0` no conftest); em teste, não chame `daemon.start()` com Telegram ligado (o laço gira contra o bot falso; use `registry.allowed` + `_register_components`); o grant agora cobre Classificada; `quota.db*`, `missions.db*`, `command_trust.db*` e `paused` são estado protegido; `test_stream.py::test_long_answer_cadence` falha nesta máquina também na linha de base (sonda de CPU 13,2% contra referência de 10,5%).
+**Crítica pendente para o Senhor:** o ledger exato do ADR-017 ainda aprende com uma aprovação no `auto` (o ADR-061 pede sem aprendizado silencioso); recomendo aposentá-lo depois de uso real do placar por classe.
 
 ## v0.5.4 Sprint 1 (26/11/2026): implementada
 Registro e desvios em `docs/planning/versions/v0.5.4/sprints/sprint-1.md`. Entregue: `<ambiente>` (porta no core, `runtime/session_env.py`), buscas sem caminho a partir do HOME (`runtime/tools/walk.py`), falha do classificador por modo (`failed`, `is_reversible`, `fallback:reversible`, Inbox sem humano), `full` não executa Presença (emenda do ADR-046), `/mode` persistente na chave `mode`, `/goal` sem rebaixar, tools de desktop (`runtime/tools/desktop.py`, `governance/desktop_entries.py`), `max_turns` por origem, detector de laço e `TurnCheckpoint`, Brave com teto mensal, HOME isolado nos testes com guarda do `audit.log`.

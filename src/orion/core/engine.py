@@ -93,6 +93,7 @@ DEFAULT_TOOL_OUTPUT_LIMIT = 30_000
 DEFAULT_MAX_TURNS: dict[str, int] = {
     "user": 40,
     "daemon": 40,
+    "telegram": 40,
     "subagent": 40,
     "loop": 60,
     "cron": 60,

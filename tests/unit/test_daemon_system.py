@@ -446,7 +446,9 @@ async def test_install_enable_disable(tmp_path: Path) -> None:
     assert r.calls == [["systemctl", "--user", "daemon-reload"]]
     r.calls.clear()
     await m.enable()
-    assert r.calls == [["systemctl", "--user", "enable", UNIT_NAME]]
+    # Sprint 2 da v0.5.4: importa o ambiente gráfico presente na sessão (pode não haver nenhum).
+    assert r.calls[0] == ["systemctl", "--user", "enable", UNIT_NAME]
+    assert all(c[2] == "import-environment" for c in r.calls[1:])
     r.calls.clear()
     await m.disable()  # sem marker: sem loginctl
     assert not path.exists() and other.exists()
