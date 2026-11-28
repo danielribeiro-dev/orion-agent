@@ -79,6 +79,7 @@ class SearchFilesTool(BaseTool):
         },
     }
     read_only = True
+    offload = True
 
     async def run(
         self,

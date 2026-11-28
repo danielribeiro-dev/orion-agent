@@ -31,7 +31,7 @@ def render_unit(
     exec_start: list[str],
     *,
     environment: dict[str, str] | None = None,
-    memory_high: str = "512M",
+    memory_high: str = "1G",
 ) -> str:
     """Gera o texto da unit com prioridade baixa de CPU/IO e teto suave de memória."""
     lines = [
@@ -126,7 +126,8 @@ class ServiceManager:
         return self.unit_path
 
     async def enable(self, *, boot: bool = False) -> None:
-        if not self.unit_path.exists():
+        # Sprint 2.1: unit de versão anterior (limites antigos) é regravada; a atual fica intacta.
+        if not self.unit_path.exists() or self.unit_path.read_text() != render_unit(self._exec):
             await self.install()
         await self._systemctl("enable", UNIT_NAME)
         await self.import_graphic_env()

@@ -47,6 +47,7 @@ class GrepTool(BaseTool):
         "required": ["pattern"],
     }
     read_only = True
+    offload = True
 
     async def run(
         self,

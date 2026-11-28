@@ -83,6 +83,7 @@ class ReadFileTool(BaseTool):
         "required": ["path"],
     }
     read_only = True
+    offload = True
     ref_resolver: Callable[[str], Path | None] | None = None
 
     async def run(

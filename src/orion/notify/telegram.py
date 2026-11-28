@@ -179,6 +179,10 @@ class TelegramNotifier:
         msg = OutgoingMessage(title=_truncate(text, _MAX_TEXT))
         return await self.send(msg, Delivery(silent=silent))
 
+    async def send_chat_action(self, action: str = "typing") -> None:
+        """Indicador de atividade ("digitando..."); falha é silenciosa (``_call`` já registra)."""
+        await self._call("sendChatAction", {"chat_id": self._chat_id, "action": action}, timeout_s=10.0)
+
     async def send_photo(self, path: Path, caption: str = "") -> bool:
         """``sendPhoto`` multipart (screenshot do ORION). Falha vira False, nunca levanta."""
         try:

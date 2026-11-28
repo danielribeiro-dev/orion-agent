@@ -85,6 +85,8 @@ SessionFactory = Callable[..., "AgentSession"]
 PRESENCE_TICK_S = 60.0
 #: Resposta do Telegram acima disso vira resumo + "ver no terminal" (ADR-057).
 TELEGRAM_LONG_REPLY = 3500
+#: Intervalo do "digitando..." enquanto um turno do Telegram roda (a ação dura ~5 s no app).
+TELEGRAM_TYPING_EVERY_S = 4.0
 TELEGRAM_HELP = (
     "ORION pelo Telegram. Texto livre vira pedido na thread 'telegram' da daily.\n"
     "/status missão, cota e pendências · /pausar para missões (e envios) · /retomar · /hoje cartão da daily"
@@ -215,6 +217,8 @@ class OrionDaemon:
         )
         self._tg_session: AgentSession | None = None
         self._tg_lock = asyncio.Lock()
+        #: Início (monotônico) do turno do Telegram em curso; None sem turno.
+        self._tg_turn_started: float | None = None
         self._bg: set[asyncio.Task[Any]] = set()
         self.notifier = _EnvelopeNotifier(self.server.publish)
         self.jobs = JobSupervisor(
@@ -1017,6 +1021,10 @@ class OrionDaemon:
             return self._tg_session
 
     async def _telegram_prompt(self, text: str) -> None:
+        """Um pedido do Telegram por vez, mas o Senhor nunca fica sem retorno (Sprint 2.1)."""
+        if self._tg_lock.locked() and self._tg_turn_started is not None:
+            busy_for = int(time.monotonic() - self._tg_turn_started)
+            await self._telegram_reply(f"Ainda estou no pedido anterior (há {busy_for} s); este vem em seguida.")
         async with self._tg_lock:
             try:
                 session = await self.telegram_session()
@@ -1024,11 +1032,32 @@ class OrionDaemon:
                 await self._telegram_reply(f"Perfil {self.profile}: a sessão não carrega nesta máquina agora.")
                 return
             started = time.time()
-            answer = await session.run_turn(text)
-            if answer is None:
-                answer = "Não consegui concluir: " + (session.last_quota_error or "veja o terminal (orion-agent attach).")
-            await self._telegram_reply(answer)
+            self._tg_turn_started = time.monotonic()
+            logger.info("telegram: turno começou (%d caracteres)", len(text))
+            typing = asyncio.ensure_future(self._telegram_typing())
+            answer: str | None
+            try:
+                answer = await session.run_turn(text)
+                fallback = session.last_quota_error or "veja o terminal (orion-agent attach)."
+            except Exception as exc:  # noqa: BLE001 - o Senhor sempre recebe retorno
+                logger.exception("telegram: turno falhou")
+                answer, fallback = None, f"falha inesperada ({type(exc).__name__}); detalhes no log do daemon."
+            finally:
+                typing.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await typing
+                logger.info("telegram: turno terminou em %.1f s", time.monotonic() - self._tg_turn_started)
+                self._tg_turn_started = None
+            await self._telegram_reply(answer if answer is not None else "Não consegui concluir: " + fallback)
             await self._telegram_screens(started)
+
+    async def _telegram_typing(self) -> None:
+        """"digitando..." no app enquanto o turno roda: zero tokens, só a Bot API."""
+        while True:
+            tg = self._telegram
+            if tg is not None:
+                await tg.send_chat_action("typing")
+            await asyncio.sleep(TELEGRAM_TYPING_EVERY_S)
 
     async def _telegram_reply(self, text: str) -> None:
         from orion.runtime.tools.desktop import redact_secrets

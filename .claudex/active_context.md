@@ -1,12 +1,15 @@
 # O.R.I.O.N — Active Context (Memória de Sessão de Desenvolvimento)
 
-> **Data de Atualização:** 28/11/2026 (manutenção antes da rodada real 2: kit do Claude Code e gate de cobertura destravado)  
+> **Data de Atualização:** 28/11/2026 (Sprint 2.1 da v0.5.4, durante a rodada real 2)  
 > **Status Atual:** **v0.5.4 "Mãos Livres" (emergência)** — Sprints 1 e 2 implementadas em 26/11/2026; a Sprint 2 rodou por comando do Senhor antes da rodada real 2, que segue pendente (agora com Telegram e cota no roteiro). 2848 testes coletados, lab 37 cenários.  
 > **Fase Ativa:** v0.5.4 — próximo: o Senhor liga o bot real e roda `docs/planning/versions/v0.5.3/rodada-real-2.md` (Fases A a D); depois "iniciar Sprint 3" ou "iniciar Sprint 4A" (a 4A não depende da 3) em sessão própria.  
 > **Branch Ativo:** `feat/v0.5.4-maos-livres` (sem push). Sem tag até a versão fechar.  
 > **Regra Suprema:** Nenhuma linha de código em `src/` é escrita sem o comando explícito de início da Sprint correspondente (Doc-First).
 
 ---
+
+## v0.5.4 Sprint 2.1 (28/11/2026): mãos em segundo plano (da rodada real 2)
+Rodada real 2, Fase E: um `glob` com `path=HOME` varreu o HOME sem teto dentro do event loop e calou o daemon no Telegram. Correção em `sprints/sprint-2.1.md`: `BaseTool.offload` (glob, grep, search_files, read_file em thread), HOME explícito podado, Telegram com "digitando", aviso de fila e falha legível, unit `MemoryHigh=1G` regravada no `enable`. **Decisão do Senhor:** pergunta que vira ação é autonomia, não defeito; o ORION nunca se cala enquanto executa (vale para a voz). **Próximo:** `orion-agent daemon disable && orion-agent daemon enable` e continuar a rodada real 2 do passo 21 da Fase E; conversa simultânea com o turno em curso fica para spec própria.
 
 ## Manutenção (28/11/2026): kit de desenvolvimento e gate de cobertura
 - Kit do Claude Code no projeto (`.claude/`): LSP pyright, context7, session-report, skills `systematic-debugging`/`test-driven-development`/`verification-before-completion`, subagents `quality-gate`/`pep-auditor`/`spec-checker`, hook de ruff. Detalhes em `.claudex/tooling.md` §6.

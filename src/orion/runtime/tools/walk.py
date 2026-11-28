@@ -38,10 +38,27 @@ DEFAULT_MAX_VISITED = 20_000
 
 
 def home_root(path: str | None) -> tuple[Path, bool]:
-    """(raiz, começou no HOME?) para o ``path`` recebido pela tool."""
+    """(raiz, começou no HOME?) para o ``path`` recebido pela tool.
+
+    O próprio HOME, ou um ancestral dele (``/``, ``/home``), conta como busca a partir do HOME:
+    caminhada podada e com teto (Sprint 2.1). Sem isso, ``path="/home/x"`` varria tudo sem teto.
+    """
+    home = Path.home()
     if path is None or not str(path).strip():
-        return Path.home(), True
-    return Path(str(path)).expanduser(), False
+        return home, True
+    root = Path(str(path)).expanduser()
+    try:
+        resolved = root.resolve()
+    except OSError:
+        return root, False
+    if resolved == home.resolve() or resolved in home.resolve().parents:
+        return (home if resolved == home.resolve() else root), True
+    return root, False
+
+
+def wants_hidden(pattern: str) -> bool:
+    """O padrão nomeia uma pasta ou arquivo oculto (``**/.config/*``)? Então a caminhada os inclui."""
+    return any(part.startswith(".") and part not in (".", "..") for part in pattern.split("/"))
 
 
 @dataclass

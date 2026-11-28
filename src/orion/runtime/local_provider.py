@@ -302,6 +302,10 @@ class LocalRuntimeProvider(BaseRuntimeProvider):
 
     async def _dispatch_impl(self, impl: Any, params: dict[str, Any]) -> RuntimeResult:
         """Dispatch parameters to tool implementation supporting either run or execute."""
+        if getattr(impl, "offload", False) is True and hasattr(impl, "run"):
+            # Sprint 2.1: a tool roda "em segunda mão"; o loop (Telegram, TUI, voz) segue ouvindo.
+            offloaded: RuntimeResult = await asyncio.to_thread(_run_in_own_loop, impl, params)
+            return offloaded
         if hasattr(impl, "run"):
             res = impl.run(**params)
         elif hasattr(impl, "execute"):
@@ -322,3 +326,9 @@ class LocalRuntimeProvider(BaseRuntimeProvider):
     @property
     def available_tools(self) -> list[str]:
         return sorted(list(self._tools.keys()))
+
+
+def _run_in_own_loop(impl: Any, params: dict[str, Any]) -> RuntimeResult:
+    """Executa ``impl.run`` num loop novo, na thread de trabalho do ``asyncio.to_thread``."""
+    result: RuntimeResult = asyncio.run(impl.run(**params))
+    return result

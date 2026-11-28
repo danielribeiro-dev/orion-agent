@@ -295,6 +295,13 @@ Especificação: `docs/planning/versions/v0.5.0/VERSION.md`. Voz e daemon de voz
 - [x] Confiança por classe, oferta única, `/trust`, rebaixamento por recusa/`/undo`/falha, decaimento (CA-12)
 - [ ] Bot real, leitura real do `/api/v1/key` e rodada real 2 (Senhor)
 
+### v0.5.4 Mãos Livres — Sprint 2.1: Mãos em segundo plano (28/11/2026) ✅
+- [x] Tools pesadas fora do event loop (`BaseTool.offload`: glob, grep, search_files, read_file)
+- [x] HOME explícito tratado como busca podada a partir do HOME (`walk.home_root`, `wants_hidden`)
+- [x] Telegram nunca calado: "digitando", aviso de fila, falha legível, log de turno
+- [x] Unit `MemoryHigh=1G`, regravada no `enable` quando desatualizada
+- [ ] Continuar a rodada real 2 (Fase E) com o daemon reinstalado (Senhor)
+
 ### Manutenção (28/11/2026) ✅
 - [x] Kit de desenvolvimento do Claude Code em `.claude/` (`.claudex/tooling.md` §6)
 - [x] Gate de cobertura destravado: `AgentSession.close_stores()` + fixture `_close_agent_sessions` (conexões SQLite vazadas passavam de 1023 descritores e travavam o `select()` da tela cheia)

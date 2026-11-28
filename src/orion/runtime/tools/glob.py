@@ -13,7 +13,7 @@ from typing import Any
 from orion.runtime.provider import RuntimeResult
 from orion.runtime.tools.base import BaseTool
 from orion.runtime.tools.search_files import _is_ignored
-from orion.runtime.tools.walk import Walk, cap_note, home_root, matches_glob
+from orion.runtime.tools.walk import Walk, cap_note, home_root, matches_glob, wants_hidden
 
 DEFAULT_LIMIT = 250
 
@@ -34,6 +34,7 @@ class GlobTool(BaseTool):
         "required": ["pattern"],
     }
     read_only = True
+    offload = True
 
     async def run(
         self, pattern: str, path: str | None = None, limit: int = DEFAULT_LIMIT, **_: Any
@@ -49,7 +50,7 @@ class GlobTool(BaseTool):
         found: list[tuple[float, Path]] = []
         if from_home:
             # ADR-054: sem caminho, começa no HOME com poda e teto (nunca o disco inteiro).
-            walk = Walk(root)
+            walk = Walk(root, include_hidden=wants_hidden(pattern))
             for match in walk:
                 rel = match.relative_to(root)
                 if not matches_glob(rel.as_posix(), pattern):
