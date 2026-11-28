@@ -395,3 +395,37 @@ class TestStructuredLoop:
         tail_first = session.history[2]
         assert tail_first.role.value == "user"
         assert tail_first.blocks[0].type != "tool_result"
+
+
+class TestShutdownClosesStores:
+    """Conexões SQLite da sessão fecham no shutdown e em ``close_stores`` (28/11/2026): vazadas,
+    passavam de 1023 descritores e o ``select()`` do prompt_toolkit parava de ler a entrada."""
+
+    def test_shutdown_closes_every_long_lived_connection(self, make_session) -> None:  # type: ignore[no-untyped-def]
+        import sqlite3
+
+        session = make_session(ScriptedProvider([]))
+        conns = [session.quota._db, session.facts._conn, session.session_index._conn]
+        if session.memory is not None and session.memory.signals is not None:
+            conns.append(session.memory.signals._conn)
+        session.shutdown()
+        for conn in conns:
+            with pytest.raises(sqlite3.ProgrammingError):
+                conn.execute("SELECT 1")
+
+    def test_close_stores_closes_all_without_shutdown_and_is_idempotent(self, make_session) -> None:  # type: ignore[no-untyped-def]
+        import sqlite3
+
+        session = make_session(ScriptedProvider([]))
+        assert session.memory is not None and session.memory.signals is not None
+        conns = [
+            session.quota._db,
+            session.facts._conn,
+            session.session_index._conn,
+            session.memory.signals._conn,
+        ]
+        session.close_stores()
+        session.close_stores()
+        for conn in conns:
+            with pytest.raises(sqlite3.ProgrammingError):
+                conn.execute("SELECT 1")

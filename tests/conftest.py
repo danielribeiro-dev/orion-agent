@@ -207,6 +207,29 @@ def _no_live_recall(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _close_agent_sessions(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Fecha as conexões SQLite de toda ``AgentSession`` criada no teste (28/11/2026).
+
+    Sessões não encerradas deixavam ``quota.db``, ``facts.db`` e ``sessions.db`` abertos até
+    o GC; com ``--cov`` o processo passava de 1023 descritores e o ``select()`` do
+    prompt_toolkit nos testes da tela cheia deixava de ler o pipe (suíte travada).
+    """
+    from orion.tui.session import AgentSession
+
+    created: list[AgentSession] = []
+    original = AgentSession.__init__
+
+    def tracking(self: AgentSession, *args: object, **kwargs: object) -> None:
+        created.append(self)
+        original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(AgentSession, "__init__", tracking)
+    yield
+    for session in created:
+        session.close_stores()
+
+
+@pytest.fixture(autouse=True)
 def _no_real_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
     """Catálogo do OpenRouter (ADR-053): nunca baixado em teste; os testes injetam ``fetcher``."""
     monkeypatch.setenv("ORION_CATALOG", "0")

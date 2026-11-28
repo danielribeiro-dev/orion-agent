@@ -1431,6 +1431,27 @@ class AgentSession:
         if self.session_index is not None:
             with contextlib.suppress(Exception):
                 self.session_index.close()
+        self.close_stores()
+
+    def close_stores(self) -> None:
+        """Fecha as conexões SQLite de vida longa da sessão. Idempotente.
+
+        Cota, fatos, índice de sessões e sinais da memória viva. Sem isso o GC as fecha
+        tarde: no daemon acumulam descritores por sessão e, passando de 1023, o
+        ``select()`` do prompt_toolkit deixa de ler o teclado (achado de 28/11/2026).
+        """
+        memory = getattr(self, "memory", None)
+        signals = getattr(memory, "signals", None)
+        if signals is not None:
+            with contextlib.suppress(Exception):
+                signals.close()
+        for name in ("quota", "facts", "session_index"):
+            store = getattr(self, name, None)
+            if store is None:
+                continue
+            with contextlib.suppress(Exception):
+                store.close()
+            setattr(self, name, None)
 
     # ── Interação do agente com o Senhor (ask_user / plan mode) ─────
 
