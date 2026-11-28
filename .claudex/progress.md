@@ -5,7 +5,7 @@
 - **Repositório:** `orion-agent`
 - **Fase Atual:** Fase 5 (v0.5.0 Claude-Grade Agent) **EM ANDAMENTO** 🟡 (Sprint 0 concluída; v0.4.0 implementada, tags/merge pendentes)
 - **Linhas de Código em `src/`:** ~16.300 linhas de produção
-- **Testes:** 2848 coletados e verdes, cobertura global 92% (harness de tela cheia à parte); lab 36/37 (cadência de stream falha também na linha de base) (medido em 26/11/2026 após a v0.5.4 Sprint 2) ✅
+- **Testes:** 2835 passam (15 skipped), cobertura global 92,64% numa passada só, cerca de 130 s (medido em 28/11/2026, após destravar o gate de cobertura); lab 36/37 em 26/11 (cadência de stream falha também na linha de base) ✅
 
 ---
 
@@ -294,4 +294,8 @@ Especificação: `docs/planning/versions/v0.5.0/VERSION.md`. Voz e daemon de voz
 - [x] Escopo `org` (`~/.orion/workspaces/<org>/`)
 - [x] Confiança por classe, oferta única, `/trust`, rebaixamento por recusa/`/undo`/falha, decaimento (CA-12)
 - [ ] Bot real, leitura real do `/api/v1/key` e rodada real 2 (Senhor)
+
+### Manutenção (28/11/2026) ✅
+- [x] Kit de desenvolvimento do Claude Code em `.claude/` (`.claudex/tooling.md` §6)
+- [x] Gate de cobertura destravado: `AgentSession.close_stores()` + fixture `_close_agent_sessions` (conexões SQLite vazadas passavam de 1023 descritores e travavam o `select()` da tela cheia)
 

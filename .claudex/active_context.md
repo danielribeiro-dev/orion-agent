@@ -1,12 +1,17 @@
 # O.R.I.O.N — Active Context (Memória de Sessão de Desenvolvimento)
 
-> **Data de Atualização:** 26/11/2026 (v0.5.4 Sprint 2 implementada)  
+> **Data de Atualização:** 28/11/2026 (manutenção antes da rodada real 2: kit do Claude Code e gate de cobertura destravado)  
 > **Status Atual:** **v0.5.4 "Mãos Livres" (emergência)** — Sprints 1 e 2 implementadas em 26/11/2026; a Sprint 2 rodou por comando do Senhor antes da rodada real 2, que segue pendente (agora com Telegram e cota no roteiro). 2848 testes coletados, lab 37 cenários.  
 > **Fase Ativa:** v0.5.4 — próximo: o Senhor liga o bot real e roda `docs/planning/versions/v0.5.3/rodada-real-2.md` (Fases A a D); depois "iniciar Sprint 3" ou "iniciar Sprint 4A" (a 4A não depende da 3) em sessão própria.  
 > **Branch Ativo:** `feat/v0.5.4-maos-livres` (sem push). Sem tag até a versão fechar.  
 > **Regra Suprema:** Nenhuma linha de código em `src/` é escrita sem o comando explícito de início da Sprint correspondente (Doc-First).
 
 ---
+
+## Manutenção (28/11/2026): kit de desenvolvimento e gate de cobertura
+- Kit do Claude Code no projeto (`.claude/`): LSP pyright, context7, session-report, skills `systematic-debugging`/`test-driven-development`/`verification-before-completion`, subagents `quality-gate`/`pep-auditor`/`spec-checker`, hook de ruff. Detalhes em `.claudex/tooling.md` §6.
+- **Gate de cobertura destravado:** a suíte com `--cov` travava em `test_screen_app.py` porque `AgentSession` não encerradas vazavam conexões SQLite até o processo passar de 1023 descritores (`select()` do prompt_toolkit). Correção: `AgentSession.close_stores()` (também chamado pelo `shutdown`, o que fecha cota e fatos que antes vazavam no daemon) e fixture autouse `_close_agent_sessions`. Suíte inteira com cobertura numa passada: 2835 passam, 92,64%, cerca de 130 s.
+- Próximo: o Senhor reinicia o Claude Code, autentica o context7 (`/mcp`), roda a rodada real 2 (Fases A a D) e então "iniciar Sprint 3".
 
 ## v0.5.4 Sprint 2 (26/11/2026): implementada
 Registro e desvios em `docs/planning/versions/v0.5.4/sprints/sprint-2.md`. Entregue: `gateway/quota.py` (`RequestQuota`, `~/.orion/quota.db`, grupos interativo/missão/fundo, 20/min entre processos, `/api/v1/key` a cada 6 h, Brave e Places), `daemon/missions.py` + `mission_port.py` (`~/.orion/missions.db`, janela, checkpoint por passo, pendência com botões que volta aprovada, carry-over, relatório no Telegram, pré-condição teto >= 1000), Telegram de entrada (laço único de `getUpdates`, thread "telegram" da daily, `/status` `/pausar` `/retomar` `/hoje`, `sendPhoto`, Presença só com `telegram_allow_presence`), `governance/pause.py`, escopo `org` (`memory/org.py`), confiança por classe (`ClassTrust`, `class_signature`, `/trust`, `/undo` rebaixa por `ReversibilityEngine.on_restore`), `import-environment` no `/daemon enable`, `/doctor` com cota e ambiente gráfico.
@@ -17,7 +22,7 @@ Registro e desvios em `docs/planning/versions/v0.5.4/sprints/sprint-2.md`. Entre
 ## v0.5.4 Sprint 1 (26/11/2026): implementada
 Registro e desvios em `docs/planning/versions/v0.5.4/sprints/sprint-1.md`. Entregue: `<ambiente>` (porta no core, `runtime/session_env.py`), buscas sem caminho a partir do HOME (`runtime/tools/walk.py`), falha do classificador por modo (`failed`, `is_reversible`, `fallback:reversible`, Inbox sem humano), `full` não executa Presença (emenda do ADR-046), `/mode` persistente na chave `mode`, `/goal` sem rebaixar, tools de desktop (`runtime/tools/desktop.py`, `governance/desktop_entries.py`), `max_turns` por origem, detector de laço e `TurnCheckpoint`, Brave com teto mensal, HOME isolado nos testes com guarda do `audit.log`.
 **Ganchos para a Sprint 2:** `ReActEngine(on_checkpoint=...)` e `engine.checkpoint` (missão retoma), `max_turns_for("mission")` = 150, `MonthlyCounter` (vira parte da `RequestQuota`), `PolicyEnforcementPoint.set_deferral` já recebe a CLASSIFICADA irreversível sem humano, `Origin` ainda sem `"mission"`/`"telegram"` (acrescentar na Sprint 2).
-**Pegadinhas:** `runtime/environment.py` é o `EnvironmentMonitor` antigo (não confundir com `session_env.py`); só modelos Anthropic recebem imagem (o `screenshot` avisa); gravar em `~/.local/share/applications` agora é Presença; a cobertura da suíte inteira ainda trava no harness de tela cheia (`test_screen_app.py` e `test_sprint1_freedom_ui.py::test_fullscreen_secret...`): medir em duas passadas.
+**Pegadinhas:** `runtime/environment.py` é o `EnvironmentMonitor` antigo (não confundir com `session_env.py`); só modelos Anthropic recebem imagem (o `screenshot` avisa); gravar em `~/.local/share/applications` agora é Presença; a cobertura da suíte inteira travava no harness de tela cheia (resolvido em 28/11/2026: vazamento de descritores, ver Manutenção).
 
 ## v0.5.4 Mãos Livres (25/11/2026): Sprint 0 concluída
 Origem: estudo `docs/planning/vision/maos-livres-e-prospector.md` (proposta 37). Objetivo: o ORION age sozinho (autonomia v3, missões, cota, Telegram bidirecional, Brave, OutboundGate) e prospecta clientes para a TalkCode das 7h às 11h; negócio em `~/.orion/workspaces/talkcode/`, fora do repo.

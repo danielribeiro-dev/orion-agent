@@ -30,7 +30,7 @@ Escopo (do `sprint-N.md`) → implementar → testes → `ruff`/`mypy`/`pytest -
 ```bash
 pip install -e ".[dev]"
 scripts/install.sh [--dev]   # `orion` em ~/.local/bin sem venv (ADR-044); `orion update [--check|--rollback]`
-pytest tests/ --cov=src/orion --cov-report=term-missing   # ~20 s
+pytest tests/ --cov=src/orion --cov-report=term-missing   # ~2 min
 pytest tests/e2e/test_security_audit.py -v
 ruff check src tests && mypy src
 orion-agent            # CLI interativa em tela cheia (ADR-043; ORION_TUI=classic ou /tui classic para o modo antigo); `orion` é alias da mesma CLI (ADR-033 emenda o ADR-014 v0.4.0); o desktop será um app instalável, não iniciado por terminal
