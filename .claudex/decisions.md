@@ -52,6 +52,7 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
 * **Contexto:** Segurança e previsibilidade em execuções de ações reais no sistema operacional.
 * **Decisão:** O ORION inicia em Modo Supervisionado, exigindo confirmação explícita `[Y/n]` do usuário para ações modificadoras (LEVEL_2 e LEVEL_3). O usuário pode customizar políticas de autonomia globalmente ou por sessão através de `/config` ou comandos naturais.
 * **Consequências:** Prevenção contra danos ao ambiente de trabalho e total transparência operacional.
+* **Emenda (16/11/2026, ADR-046 [v0.5.3]):** o modo inicial passa a ser `auto` com faixas por reversibilidade; o modo supervisionado continua disponível como `ask`.
 
 ---
 
@@ -156,6 +157,7 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
   2. Em modos `WORKSPACE_AUTO` / `ACCEPT_EDITS`: Mutações confinadas ao workspace autorizado não solicitam confirmação. Comandos de terminal consultam o cache seguro de assinaturas (`command_trust`). Se o comando já foi executado e aprovado anteriormente com sucesso (inclusive comandos com `sudo` benignos como `sudo apt install`), ele roda silenciosamente.
   3. Se for a primeira vez que um comando é executado pelo usuário, o sistema solicita a confirmação formal no primeiro uso e o grava no cache confiável.
 * **Consequências:** Eliminação da fadiga de confirmação sem comprometer a segurança, tornando a experiência fluida e inteligente.
+* **Emenda (16/11/2026, ADR-046 [v0.5.3]):** o ledger nunca foi instanciado em produção; passa a ser ligado na sessão e no daemon, com assinatura por prefixo normalizado e consultado no estágio 1 do classificador.
 
 ---
 
@@ -168,6 +170,7 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
   3. A regra é "popup em qualquer ambiente" (mesmo rodando em terminal gráfico X11/Wayland). Apenas na ausência estrita de servidor gráfico (sessão pura headless SSH sem display), faz fallback seguro solicitando senha mascarada no chat via `/dev/tty` (`getpass`).
   4. No modo de voz (v0.5.0), o ORION anuncia formalmente: *"Senhor, posso executar o comando destrutivo [detalhes]? Ele vai fazer X e Y. Por favor, autorize no dispositivo."* e aciona o popup na tela.
 * **Consequências:** Blindagem física absoluta contra alucinações destrutivas, injeções de prompt e acidentes por áudio ambiente.
+* **Emenda (16/11/2026, ADR-048 [v0.5.3]):** o popup não verificava a senha (qualquer texto valia). A presença passa a ser verificada por polkit, PAM do usuário ou fprintd; o nuclear se restringe ao irreversível que o ORION não consegue desfazer (ADR-046/047), e `sudo` comum usa askpass com verificação do próprio sudo.
 
 ---
 
@@ -214,6 +217,10 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
 
 ---
 
+### ADR-017 [v0.3.0] — Emenda de execução (v0.5.3 Sprint 1, 16/11/2026)
+* Ledger ligado na sessão e no daemon (`~/.orion/command_trust.db`, protegido do agente). Aprende só o que o Senhor aprovou e terminou com exit 0; subagents nunca o recebem.
+* Endurecido: comandos compostos (`;`, `&&`, `|`, redirecionamento, `$(...)` e crase até entre aspas) nunca são aprendidos nem consultados; a assinatura do git inclui todas as flags (`git push` ≠ `git push --force` ≠ `git push +main`); interpretadores (`python`, `bash`, `npx`, `make`, `docker`...) só casam o literal exato; `rm`, `mv`, `chmod`, `curl`, `sudo`, `systemctl` e git destrutivo nunca entram. Implementado em `CommandCanonicalizer.is_trustable`.
+
 ### ADR-017 [v0.4.0]: Desacoplamento do Cockpit Imersivo eDEX para a v0.7.0
 * **Status:** Aprovado (26/10/2026) — registrado retroativamente em 06/11/2026.
 * **Decisão:** O CLI `orion-agent` permanece 100% terminal; o cockpit sci-fi (Tauri v2 + WebGL, tokens do Figma) vira app standalone na v0.7.0. Ver `docs/design/TUI_DESIGN_SYSTEM.md`.
@@ -259,6 +266,7 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
   6. "Sempre permitir" grava regra `allow` exata na camada local quando expressável; o que não é (composto, glob, sem subject) vale só na sessão.
   7. Auditoria: `decision_source` (`mode|rule|ledger|user|user_escalation|hook`), negações por regra/escalada/hook registradas, `pending` fechado por `log_result`, e o `action_id` do engine propagado ao runtime (`CURRENT_ACTION_ID`).
 * **Consequências:** Menos bloqueios arbitrários e mais decisão do Senhor, ao custo de mais perguntas (mitigado pelo comando exato na tela e por regras persistentes). Revoga o texto "sudo sempre negado em SUPERVISED/WORKSPACE_AUTO" do ADR-018 [v0.3.0].
+* **Emenda (16/11/2026, ADR-046 [v0.5.3]):** caminhos fora do workspace deixam de escalar dentro do espaço do usuário; sem humano, escaladas vão para a Inbox em vez de serem negadas.
 
 ### ADR-024: Hooks que Só Bloqueiam
 * **Status:** Aprovado (08/11/2026)
@@ -292,6 +300,7 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
   6. **Skills por intenção:** skills próprias do Senhor ativam por intenção ("ative o protocolo babá"), sem `/skill-nome`. O `/` continua como atalho explícito.
   7. O formato de memória deve ser **portável** (exportar/importar, cifrado) para suportar multi-dispositivo na v3.0.0.
 * **Consequências:** `IdentityManager` deve carregar este princípio (hoje em `src/orion/core/identity.py`, só alterável em sprint com spec). Monitorar terceiros (ex.: "protocolo babá") exige consentimento claro e vale apenas para contas/dispositivos do Senhor; ações nucleares seguem exigindo step-up.
+* **Emenda (16/11/2026):** mecanismos especificados na v0.5.3 (ADR-050 memória, ADR-051 sessões e daily, ADR-046 escopo do usuário).
 
 ### ADR-028: Subagents — Privilégio Só Diminui, Sem Humano = Nega, Resultado por Referência
 * **Status:** Aprovado (08/11/2026)
@@ -305,6 +314,7 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
   6. O filho nunca altera o estado do circuit breaker do pai.
   7. (Implementação 6A) Sem humano, o desafio nuclear do SO **não abre**: o comando nuclear é negado. `cwd` de `run_command/glob/grep/search_files` é confinado ao escopo do filho.
 * **Consequências:** Spec da Sprint 6 (6A). Auditoria e ledger ganham `agent_id`/`origin`.
+* **Emenda (16/11/2026, ADR-046 [v0.5.3] Sprint 2):** o filho passa a herdar grants válidos do pai e a CONSULTAR o ledger do pai no estágio 1 do classificador (nunca aprende nele nem o recebe como seu). Presença no filho não vira pergunta: volta ao pai com o passo exato.
 
 ### ADR-029: Tasks em Loop de Thread Dedicada, com Portas Executor/TaskStore/Notifier
 * **Status:** Aprovado (08/11/2026)
@@ -327,6 +337,7 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
   3. **Sem downgrade silencioso (CA-11):** agentes read-only podem cair para modelo local; agentes com tools mutantes exigem tier efetivo ≥ `balanced`; sem candidato adequado a task falha explicando. O modelo efetivo é gravado no registro e reutilizado na retomada.
   4. Formato do agente versionado (`schema_version`); leitor também aceita `.claude/agents/*.md`. `memory` é enum (`none|read|scoped:<escopo>`) para encaixar nos escopos da Memória Viva (ADR-027).
 * **Consequências:** Trocar ou adicionar provedor não altera `agents/`; novos executores (daemon, remoto) e agentes auto-criados (v1.5.0) usam o mesmo contrato.
+* **Emenda [v0.5.3] (20/11/2026, ADR-053):** a lista de candidatos de um tier passa a vir da política de modelos por função (`subagent`). Trocar de candidato dentro da mesma cadeia e do mesmo tier, por 429 ou ID morto, **não** é downgrade; rebaixar o tier ou cair de free para pago continua proibido.
 
 ### ADR-032: Daemon Opt-in, IPC por Socket Unix e Roteador de Saída
 * **Status:** Aprovado (09/11/2026)
@@ -372,6 +383,7 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
 * **Contexto:** A rodada manual com chave OpenRouter sem créditos (50 req/dia) mostrou: catálogo sem modelos `:free`; 429 de limite momentâneo e de cota diária tratados igual; o agente conseguiu gravar `~/.orion/web_allowlist.json` (ampliando a própria política); a auditoria não mostrava o step-up nuclear.
 * **Decisão:** (1) Modelos `:free` entram no catálogo (custo 0, `ModelSpec.is_free`); `models.prefer_free` (padrão desligado) os põe à frente dos pagos por tier, no auto-routing e nos subagents, sem relaxar a regra de tools mutantes (tier >= balanced). (2) `RateLimitError.quota_exhausted` separa cota diária (não retenta, mensagem com hora de renovação) de limite momentâneo (retenta com backoff e honra `Retry-After`/`X-RateLimit-Reset` até 60 s). (3) O PEP nega a qualquer tool de escrita do agente os arquivos de governança de `~/.orion` (allowlist, settings, orçamento, chaves, auditoria, `secrets/`); só o Senhor os edita. Isto não cobre `run_command` com redirecionamento; a defesa nesse caso é o nível 3 e o modo. (4) A auditoria grava `decision_source=nuclear_stepup:<método>+<origem>` e `user_authorized=true` quando o desafio do SO autentica.
 * **Consequências:** Free tem teto de 50 req/dia: testes automáticos continuam sem chamada paga ou free (`ORION_LIVE=1`). Falta um comando do Senhor para ampliar a allowlist sem editar o arquivo à mão (v0.5.1).
+* **Emenda (16/11/2026, ADR-049 [v0.5.3]):** a allowlist da web vira blocklist do Senhor; o restante da proteção do estado de governança continua.
 
 
 ### ADR-038: MCPs de TUI como ferramenta de desenvolvimento (tui-mcp e ptywright)
@@ -421,3 +433,165 @@ Este arquivo registra todas as decisões estruturais tomadas no projeto, seu con
 * **Contexto:** O pensamento é invisível, o spinner some durante o texto e a interface redesenha mesmo ociosa (N-06 a N-10, N-22 a N-24).
 * **Decisão:** (1) Ocioso = 0 quadros. (2) Spinner a 12,5 quadros/s; 2 quadros/s quando o terminal informa perda de foco. (3) Redesenho limitado a 30 quadros/s, cada quadro dentro de synchronized output (`CSI ?2026h/l`; `ORION_SYNC_OUTPUT=0` desliga; desligado em `TERM=linux`). (4) Pensamento: linha viva `Pensando · 3,2s · 412 tok` com a última frase do raciocínio; ao terminar, bloco `▸ Raciocínio · 4,1s · 1,2k tok` recolhido, `▾` quando aberto; raciocínio com menos de 1 s e menos de 80 caracteres não vira bloco. (5) Durante o texto, `Escrevendo · 6,1s`. (6) Rodapé de turno `✔ 12,4s · 3 ferramentas · 2,1k tok · US$ 0,0050`. (7) Glifos novos `▸` e `▾`, só para blocos recolhíveis. (8) Título da aba (OSC 0), progresso indeterminado (OSC 9;4) durante o turno e sino ao terminar turno longo com a janela sem foco.
 * **Consequências:** A tabela de glifos de `CLI_AGENT_RULES.md` ganha `▸ ▾`; `▼` deixa de existir. Valores PT-BR: vírgula decimal e `US$`.
+
+### ADR-046: Governança v2 — o ORION mora no PC e presta contas [v0.5.3]
+* **Status:** Aprovado (16/11/2026, com o plano da v0.5.3). Emenda os ADR-006, 017, 023 e 037.
+* **Contexto:** O PEP decide por tool (LEVEL_0 a 3) e o escopo é o diretório onde o ORION abriu. No modo padrão, todo comando de terminal pergunta, o ledger do ADR-017 nunca foi ligado e escrever em outro repositório pede confirmação toda vez, sem "sempre". O ORION parece mais preso que Claude Code, Antigravity e Hermes, contrariando o ADR-027 ("vive no computador, não em um projeto"). Pesquisa e evidência: `docs/planning/versions/v0.5.3/pesquisa-memoria-e-autonomia.md`.
+* **Decisão:**
+  1. **Escopo = espaço do usuário** (`$HOME` e montagens do usuário). O workspace é filtro de relevância, não fronteira. Caminhos sensíveis (`~/.ssh`, `~/.gnupg`, rc do shell, units do usuário, governança do `~/.orion`) seguem protegidos.
+  2. **Quatro faixas por raio de destruição e reversibilidade**, não por tool: `LIVRE` (leitura, web, escrita reversível no escopo, comandos de leitura), `CLASSIFICADA` (o resto), `PRESENÇA` (alto risco desfazível só com esforço), `NUCLEAR` (irreversível que o ORION não consegue desfazer). Mais uma **blocklist rígida** que nunca roda. Tool sem faixa declarada = `NUCLEAR` (deny by default).
+  3. **Classificador em dois estágios** para a faixa Classificada: regras determinísticas + ledger primeiro; modelo FAST só para o que sobrar. O modelo é **cego ao raciocínio**: vê só as mensagens do Senhor e a chamada de tool, nunca saídas de tool nem texto do assistente. Sem modelo ou orçamento = `escalate`.
+  4. **Modos** `plan`, `ask`, `auto` (padrão), `full` (sem estágio 2; Presença vira Classificada). `accept-edits` e `manual` são aliases. Nenhum modo toca Nuclear ou blocklist.
+  5. Negação volta ao modelo com motivo; 3 negações seguidas ou 20 na sessão devolvem a decisão ao Senhor.
+  6. **Sem humano** (daemon, jobs, subagent sem pai interativo): Presença e Nuclear viram pendência na Inbox/notificação, nunca execução e não mais negação seca.
+  7. `CommandTrustLedger` instanciado; assinatura por prefixo normalizado.
+* **Consequências:** Muito menos perguntas; a segurança passa a depender de três redes independentes (classificador, reversibilidade do ADR-047 e faixa Nuclear determinística), porque o classificador sozinho erra (~17% de falso negativo em ações exageradas no estudo da Anthropic). `test_security_audit.py` é reescrito para as faixas.
+* **Registro de execução (Sprint 2, 16/11/2026):** (1) leitura que expõe chave ou credencial (`~/.ssh`, `~/.aws/credentials`...) e "leituras" que executam ou escrevem (`git -c`, `rg --pre`, `sed e/w`, `sort -o`, `env` sozinho) são Classificada, não Livre; (2) o modo `ask` continua perguntando comandos de leitura e `web_fetch`; `plan/auto/full` deixam leitura pura passar; (3) a faixa Nuclear decide o desafio do SO (`challenge_async(required=True)`), não mais os padrões antigos do `nuclear.py`; (4) regra `allow` não libera `sudo`; o classificador pode; (5) branch que não resolve conta como protegida; (6) o estágio 2 roda com origem `classifier` e teto padrão de US$ 0,20/dia, desligável por `ORION_CLASSIFIER_MODEL=0` (testes); (7) sem humano, o daemon recebe a pendência como item `alert` da Inbox e o job segue sem o passo (`ActionDeferred`).
+
+### ADR-047: Motor de reversibilidade e aprovação por intenção [v0.5.3]
+* **Status:** Aprovado (16/11/2026, com o plano da v0.5.3).
+* **Contexto:** Pedir senha para ações desfazíveis é ritual repetitivo que o Senhor rejeitou. A maior parte do medo de `rm` é sobre arquivos não commitados.
+* **Decisão:** (1) Antes de deleções e sobrescritas (`rm`, `mv` sobre existente, `>` sobre existente, `git reset --hard`, `git checkout -- .`, `git clean`), o PEP resolve os alvos e faz snapshot em `~/.orion/trash/<ts>-<id>/` (reflink, hardlink seguro ou cópia) ou `refs/orion/undo/<id>` no git; com snapshot, a ação é reversível e cai para Classificada. (2) Alvo que o parser não resolve sobe uma faixa. (3) Teto de 2 GiB por ação e 10 GiB no total, retenção de 7 dias; acima do teto, a ação sobe para Nuclear. (4) `/undo` e tool `undo_last` restauram. (5) **Aprovação por intenção:** um plano com passos de Presença pode ser aprovado uma vez, com escopo listado e TTL de 15 min; nunca cobre Nuclear nem blocklist.
+* **Consequências:** Uso de disco controlado; limpeza do lixo por evento, nunca por relógio ocioso (ADR-022).
+* **Registro de execução (Sprint 2, 16/11/2026):** (1) hardlink só na deleção e só com `st_nlink == 1` (com outro nome, uma escrita no lugar alteraria o snapshot); reflink por `FICLONE`, senão cópia; (2) sem motor de snapshot, ou com `sudo`, deleção é Nuclear; snapshot que falha nega a ação; (3) pastas regeneráveis (`node_modules`, `.venv`, caches, `build`) não são copiadas; acima do teto sobem para Presença ("recuperável de outra forma"); (4) `git clean` guarda o que `git clean -n` com as mesmas flags listaria; `/undo` de `reset --hard` reaplica o stash e avisa se o HEAD mudou, sem mover o ponteiro sozinho; (5) a restauração preserva a versão atual como `<nome>.orion-undo-<id>`; (6) grants vivem só na memória da sessão, casam comando por tokens iguais (ou prefixo explícito ` *`) e caminho por pasta resolvida.
+
+### ADR-048: Presença verificada — askpass, chaveiro opt-in e polkit/PAM [v0.5.3]
+* **Status:** Aprovado (16/11/2026, com o plano da v0.5.3). Emenda o ADR-018 [v0.3.0].
+* **Contexto:** O popup nuclear aceita qualquer texto não vazio e descarta a senha; `run_command` roda sem terminal e sem askpass, então o `sudo` nunca consegue pedir senha. Por isso a senha real do Senhor "não era reconhecida".
+* **Decisão:**
+  1. **sudo:** `run_command` usa `sudo -A` com `SUDO_ASKPASS` apontando para um helper do ORION; quem verifica a senha é o próprio sudo. O pedido aparece num overlay mascarado (tela cheia) ou popup do SO.
+  2. **Lembrar a senha (opt-in, `orion setup sudo`):** guardada só no chaveiro do SO (Secret Service), nunca em arquivo ou memória do ORION. O helper só preenche sozinho pedidos que o PEP marcou como não destrutivos; para Nuclear, recusa e exige presença. `--forget` apaga. Alternativa oferecida: `/etc/sudoers.d/orion` com NOPASSWD restrito a uma lista revisada pelo Senhor.
+  3. **Nuclear:** polkit (`pkexec`, ação `org.orion.nuclear`), PAM do usuário com overlay mascarado, ou fprintd. Senha errada nega e é auditada. Fim do "qualquer texto vale". Nunca `/dev/tty` cru com a tela cheia ativa.
+  4. A senha nunca passa pelo contexto do modelo, transcript, auditoria ou logs (estende o ADR-042).
+  5. Presença por voz (v0.6.0) vale para a faixa Presença; Nuclear exige o dispositivo (mantém o espírito do ADR-018: fala de fundo não autoriza o irreversível).
+* **Consequências:** Com o chaveiro ativo, a força da senha para `sudo` comum passa a ser a do classificador; por isso o preenchimento automático nunca cobre Nuclear e o Senhor pode preferir a lista do sudoers.
+* **Registro de execução (Sprint 1, 16/11/2026):** (1) o broker do askpass só responde a quem o kernel mostra (SO_PEERCRED) ser filho do `sudo` do mesmo usuário, então o token sozinho não basta; (2) o preenchimento pelo chaveiro só vale na 1ª tentativa e só para `is_sudo_safe` (regras fixas até o classificador da Sprint 2); (3) a ação polkit própria `org.orion.nuclear` não foi instalada (exige root): usa-se `pkexec /bin/true` com aviso do comando na TUI; (4) presença verificada aceita dispensa o modal "y/n" do mesmo ato, salvo outra escalada (sudo, sensível) ou regra `ask`; (5) sudo em shell de segundo plano não tem askpass.
+
+### ADR-049: Web aberta com blocklist e sessão contaminada [v0.5.3]
+* **Status:** Aprovado (16/11/2026, com o plano da v0.5.3). Emenda o ADR-037 (item 3, quanto à allowlist).
+* **Contexto:** `web_fetch` só abre 11 domínios e o agente não pode ampliar a lista; `web_search` raspa o DuckDuckGo e cai em anti-bot.
+* **Decisão:** (1) `web_fetch` abre qualquer domínio público; a allowlist vira blocklist do Senhor (`/web block|unblock|list`). (2) Mantidos: bloqueio de IP privado em todo redirecionamento, tipos de texto, limites de tamanho e o princípio "conteúdo externo é dado, não instrução". (3) Depois de ler conteúdo externo, a sessão fica **contaminada** e o classificador endurece contra exfiltração (envio a host novo vira Presença). (4) `SearchProvider` em cadeia: Brave (`BRAVE_API_KEY`), `ddgs`, SearXNG (`settings.web.searxng_url`).
+* **Consequências:** Mais superfície de injeção, contida pelo classificador cego às saídas de tool e pela sessão contaminada.
+
+### ADR-050: Memória em cinco camadas, core congelado e Mordomo da Memória [v0.5.3]
+* **Status:** Aprovado (16/11/2026, com o plano da v0.5.3). Implementa o ADR-027 e emenda os ADR-013 e 014 [v0.2.0] (manifesto).
+* **Contexto:** Na rodada real, `facts.db` terminou vazio porque fatos só são gravados quando o modelo chama `memorize`; fatos confirmados só aparecem quando palavras do pedido batem; não há consolidação. Regex extrator é frágil; cutucar o modelo principal gasta o modelo caro e continua dependendo de obediência.
+* **Decisão:**
+  1. **Camadas:** core (sempre no system prompt, congelado por sessão, teto ~1.200 tokens: identidade, diretivas, CONFIRMED global e do projeto), trabalho (transcript + autocompact), episódica (cartões e rollups dia/semana/mês/ano), semântica (fatos com escopo, proveniência e tempo), procedural (skills).
+  2. **Detector de saliência** determinístico decide **quando** olhar; não extrai.
+  3. **Mordomo** em segundo plano (padrão sleep-time da Letta, operações da Mem0): recebe só o delta e os fatos vizinhos e devolve `ADD|UPDATE|SUPERSEDE|CONFIRM|NOOP`. Roda por saliência, a cada ~8 turnos, após 2 min ocioso com delta pendente, ou no fechamento. Modelo competente e barato (classe Haiku/Flash), sem downgrade silencioso para modelo fraco; teto diário `origin=memory`.
+  4. **Regras no código, não no prompt:** pedido explícito do Senhor = CONFIRMED; inferência = PROVISIONAL; CONFIRMED nunca é sobrescrito por inferência (vira pergunta); 3 evidências em sessões distintas promovem; conteúdo de web/MCP nunca vira fato sobre o Senhor.
+  5. Fatos **bitemporais** em SQLite (`valid_from/valid_to`, `supersedes`), sem banco de grafo. Nada é apagado: superado aponta para o sucessor.
+  6. Recuperação do geral para o detalhe: core → auto-recall (FTS5 + vetores multilíngues em `sqlite-vec`) → `session_search` em cartões e rollups → transcript. `<recalled_context>` não é persistido no transcript.
+  7. Transparência: linha `● aprendi: ... · desfazer` na TUI; "hoje aprendi" no cartão da daily; fila de revisão no `/memory`.
+* **Consequências:** Memória independe do modelo principal; custo controlado pela frequência, não pela qualidade. O manifesto que só contava itens deixa o prompt.
+* **Emenda (16/11/2026, antes da Sprint 1):** a crítica da spec mostrou que o desenho lembrava declarações, mas não trazia nada sem ser perguntado, não aprendia com comportamento e deixava o Mordomo confirmar a própria inferência. Acrescenta-se:
+  8. **Evidência ancorada:** toda op cita ids presentes no delta (`user_msg`, `tool_obs`, `signal`), validados no código; fato sobre o Senhor só com `user_msg`; promoção a CONFIRMED conta falas do Senhor em 3 sessões distintas na tabela `fact_evidence`, nunca o que o modelo declara.
+  9. **Observações locais:** leituras locais viram observações compactas e podem fundamentar fatos `project|device`; web e MCP nunca.
+  10. **Sinais implícitos** (PEP, `/undo`, edição do Senhor sobre escrita do agente, reformulações, ritmo), determinísticos e locais, como evidência auxiliar.
+  11. **Pendências proativas:** `commitments` com superfície no core da daily e na entrada de workspace, e prazo no scheduler; só lembram, nunca agem.
+  12. **Perfil do Senhor:** síntese semanal de até 400 tokens no core (teto do core passa a 1.600), toda frase com fonte, editável e preservada.
+  13. **Turnos indexados** em FTS5 (e vetores quando houver modelo), stemmer leve PT-BR sem modelo, e oferta única do modelo multilíngue na primeira sessão (o "s" do Senhor é a ação explícita do ADR-040).
+  14. **Purge:** esquecer continua reversível; `purge` confirmado apaga de todos os índices.
+  15. **Qualidade provada:** avaliação ao vivo opt-in da extração (precisão >= 0,90, recall >= 0,80, zero CONFIRMED indevido) é critério de fechamento da versão.
+* **Implementação (17/11/2026, Sprint 4):** correção direta do Senhor ("não, é X") conta como fala explícita e nasce CONFIRMED (sem isso o anti-poisoning bloquearia a própria correção); inferência contra CONFIRMED vira pergunta na tela até a fila do `/memory` (Sprint 5); `INFERRED` é apelido de `PROVISIONAL`; o Mordomo roda num `ThreadExecutor` próprio com modelo de lista explícita (Haiku 5.5, Gemini 2.0 Flash, reserva free) e teto `origin=memory`; sinais ficam no `facts.db`; o recall não é persistido, mas eventos de tasks de fundo são (`<background_events>`); `u` desfaz só com input vazio e até 60 s após a linha "aprendi".
+* **Emenda (20/11/2026, ADR-053):** a lista fixa do Mordomo (Haiku 5.5, Gemini 2.0 Flash, reserva free) não funcionou na rodada real: Gemini 2.0 saiu do catálogo e a reserva estava saturada. O modelo do Mordomo passa a vir da função `memory` da política de modelos, free por padrão enquanto `models.billing = "free"`. "Classe Haiku/Flash" vira requisito de capacidade (saída JSON ou tools, qualidade medida no CA-37), não um ID.
+
+### ADR-051: Sessões indexadas, daily e threads [v0.5.3]
+* **Status:** Aprovado (16/11/2026, com o plano da v0.5.3). Emenda o ADR-011 (branches persistidos).
+* **Contexto:** Sessões são UUIDs sem título nem data, presas ao workspace; `/resume` não busca; o daemon troca de id a cada recarga; branches vivem em RAM. Uma daily única que cresce para sempre também não serve.
+* **Decisão:** (1) `~/.orion/sessions.db` indexa sessões (tipo `daily|thread`, título, daily de origem, workspace opcional, cartão) com FTS5; JSONL segue como transcript. (2) Uma **daily por data local** (`daily-YYYY-MM-DD`), padrão do daemon e da voz sem TUI; virada às 04:00 ou na primeira atividade, fechando a anterior com cartão e abrindo a nova com resumo curto. (3) **Threads** filhas da daily: abertas pela TUI fora de `~`, por `/merge`, ou pelo próprio ORION com a tool `session_branch` quando um tópico se sustenta; `session_switch` volta a elas. (4) `/resume` busca por nome e data (`hoje`, `ontem`, `semana`, `mês`, `nov`, `2026-11`, `2026`, `16/11`) em árvore ano › mês › dia, global com filtro de workspace.
+* **Consequências:** Migração idempotente dos JSONL com backup; a voz da v0.6.0 já nasce com sessão padrão e separação de assuntos.
+* **Implementação (16/11/2026, Sprint 3):** `session_branch`/`session_switch` trocam de sessão ao fim do turno (o turno fica inteiro na origem, com cada `tool_use` pareado); o link na daily é um evento `meta` sem número (seguro com daemon e TUI escrevendo); agendamentos (`cron`) nunca anexam à daily; `BranchManager` removido e as branches arquivadas migradas como threads fechadas.
+
+### ADR-052: Núcleo enxuto — tools adiadas e cache de prompt [v0.5.3]
+* **Status:** Aprovado (16/11/2026, com o plano da v0.5.3).
+* **Contexto:** O primeiro "pong" custou 14.871 tokens de prompt (R-16), quase tudo schemas de tools.
+* **Decisão:** (1) Só um núcleo de tools com schema completo; as demais aparecem por nome e uma linha, e `tool_search` carrega o schema sob demanda. (2) Ordem estável do prompt (preâmbulo → core congelado → instruções do projeto → tools) com marcadores de cache nos providers que suportam. (3) Meta: primeiro turno < 6k tokens, verificada em teste. (4) Subagent em 429 tenta outro modelo free do mesmo tier (R-17), sem baixar de tier.
+* **Consequências:** Uma ida extra ao modelo quando uma tool adiada é usada pela primeira vez na sessão.
+* **Emenda (20/11/2026):** o item (4), R-17, foi para a Sprint 4.1 e é implementado pela política de modelos do ADR-053.
+
+### ADR-053: Política de modelos por função e catálogo vivo [v0.5.3]
+* **Status:** Aprovado (20/11/2026, com o plano da Sprint 4.1).
+* **Contexto:** Na rodada real de 20/11, o Mordomo e o classificador nunca chamaram um modelo. Os IDs estavam fixos no código e já tinham saído do OpenRouter (Gemini 2.0), e a reserva free estava saturada; a falha foi silenciosa. 15 dos 19 IDs do OpenRouter no registro não existiam no catálogo, em parte por formato (`claude-haiku-5.5` com ponto). O `models.prefer_free` só valia para o roteamento automático e para os subagents. O Senhor quer modelos free nas funções de segundo plano enquanto a conta não é abastecida, e pagos depois, só por configuração.
+* **Decisão:**
+  1. **Funções:** `memory`, `classifier` e `subagent` (`loop`, `cron` e `daemon` herdam `subagent`) resolvem o modelo por `ModelPolicy.chain(função[, tier])`. O modelo principal (`model`) fica fora da política.
+  2. **`models.billing: free|paid`:** em `free`, as cadeias só têm `:free` ou local, e uma função de segundo plano nunca chama modelo pago (invariante testada). Em `paid`, a cadeia paga padrão leva a free como reserva. `models.roles.<função>` sobrescreve a cadeia. `prefer_free` vira alias (`true` = `free`).
+  3. **Reservas duráveis:** as cadeias free padrão usam famílias estáveis (Google Gemma, NVIDIA Nemotron), sem `preview` e com três meses ou mais no catálogo; a ordem é medida por uma avaliação ao vivo de custo zero.
+  4. **Catálogo vivo:** o ORION lê o catálogo público do OpenRouter (sem chave e sem dado do Senhor) no máximo uma vez por dia, em segundo plano, com cache em `~/.orion/cache/`. ID ausente vira `gone` e sai das cadeias. ID citado nos settings e ausente do registro estático ganha spec dinâmica do catálogo.
+  5. **Segundo plano não insiste:** uma tentativa por candidato, cooldown de 10 min em 429 (compartilhado entre funções), ID inválido marcado `gone`. Cadeia esgotada: o Mordomo adia, o classificador pergunta, o subagent falha explicando o que tentou.
+  6. **Falha visível:** marcador na barra de status e seção "Modelos por função" no `/doctor`.
+* **Consequências:** Trocar entre free e pago é uma linha no `settings.json`; IDs aposentados deixam de quebrar funções em silêncio; uma ida de rede diária ao catálogo, sem custo. Modelos free têm qualidade e cota menores: o Mordomo precisa de regras no código (ADR-050 §4 e §8) e, como passo seguinte, de redação determinística de segredos.
+
+### ADR-054: Autonomia v3 — a falha do classificador é decidida pelo modo [v0.5.4]
+* **Status:** Aprovado (25/11/2026, Sprint 0 da v0.5.4).
+* **Contexto:** No `audit.log`, 91 decisões foram pedidas ao Senhor contra 2 tomadas pelo classificador. Comando fora das regras cai em "comando desconhecido" (`bands.py`), o estágio 2 com modelo free quase nunca responde e toda falha vira pergunta: o `auto` age como o `ask`. O `/goal` rebaixa `full`, o modo não persiste, o modelo não sabe cwd, HOME, data nem modo, e `max_turns=20` encerra tarefas longas.
+* **Decisão:**
+  1. Falha ou ausência do estágio 2: em `ask`, pergunta; em `auto`, ação reversível (snapshot do ADR-047 possível) executa com snapshot e `decision_source=fallback:reversible`, e irreversível vira pendência (ou pergunta, se houver humano); em `full`, executa o que não é PRESENÇA, NUCLEAR, EXTERNA ou blocklist.
+  2. O estágio 1 cresce com regras deterministas de desktop e de arquivos dentro do HOME (lista na Sprint 1).
+  3. Bloco `<ambiente>` no system (cwd, HOME, SO, data/hora, modo, sessão gráfica), montado por porta fora do `orion.core`; buscas sem caminho começam no HOME.
+  4. Modo persistente (`/mode`, Shift+Tab) gravado pelo caminho do Senhor; `/goal` nunca rebaixa.
+  5. `max_turns` por origem (interativo 40, loop/cron 60, missão 150) com detector de laço (3 repetições → replanejar; +2 → parar).
+  6. Tools de desktop com faixa: `launch_app`, `open_url`, `screenshot`, `clipboard_read/write`.
+* **Consequências:** o `auto` passa a depender da reversibilidade, não do modelo free. O risco residual é ação reversível indesejada, coberta por `/undo` e auditoria. Nuclear e blocklist não mudam.
+* **Execução (26/11/2026, Sprint 1):** emenda o item 4 do ADR-046: em `full`, Presença deixa de virar Classificada e passa por grant, pergunta ou Inbox. Reversível = Livre, estágio 1, volta por versão (`flatpak --user update`, `pipx upgrade`) ou ops com plano de snapshot; `sudo`, envio para fora e alvos não resolvidos nunca são. `~/.local/share/applications` e `~/.local/share/flatpak/exports` viraram sensíveis (Presença), porque `launch_app` de entrada instalada é Livre. O modo persiste na chave `mode` já existente do `settings.json`.
+
+### ADR-055: Missões duráveis [v0.5.4]
+* **Status:** Aprovado (25/11/2026).
+* **Contexto:** Um job do scheduler nasce `SUPERVISED`, nega CLASSIFICADA sem humano, não volta a rodar o pendente aprovado e ignora `budget_usd`/`agent`. Prospectar 4 h por dia exige trabalho longo, retomável e sem humano.
+* **Decisão:** `daemon/missions.py`: missão = objetivo + janela + orçamento de requisições + agente + modo + passos com checkpoint em `~/.orion/missions.db`. Começa só dentro da janela, para limpo no fim e relata no Telegram. CLASSIFICADA sem resposta vira pendência e a missão segue; aprovada, o passo volta à fila. Retoma do checkpoint depois de crash ou suspensão se ainda estiver na janela. `Schedule.budget_usd` e `agent` passam a valer. Missão só liga com teto diário de requisições >= 1000 (ADR-056), salvo opt-in explícito.
+* **Consequências:** idle continua zero token (ADR-022): só há chamada dentro da janela agendada. Nuclear agendado continua exigindo step-up local (ADR-032).
+* **Execução (26/11/2026, Sprint 2):** disparo em segundo plano por `Schedule.mission_id`; pendência aprovada volta à fila com grant exato, e o grant passou a cobrir também a faixa Classificada (antes só Presença); passos aprovados de um dia fechado seguem para a próxima janela; `/pausar` cancela na hora.
+
+### ADR-056: Cota de requisições (`RequestQuota`) [v0.5.4]
+* **Status:** Aprovado (25/11/2026).
+* **Contexto:** O `BudgetGuard` só conta USD; modelos free custam zero e são limitados por requisição: 20/min e, por dia UTC, 1000 com 10 créditos comprados ou 50 sem (verificado em 25/11/2026). Tentativas falhas podem contar. Brave Search (US$ 5 de crédito/mês) e Google Places também têm tetos.
+* **Decisão:** `gateway/quota.py` conta requisições por dia UTC, por origem e por provedor em `~/.orion/quota.db`, com token bucket de 20/min para o OpenRouter free. O teto diário vem do `GET /api/v1/key` (sem registrar a chave). Reservas por origem (interativo 300, missão 600, memória+classificador 100) checadas antes da rede, com `QuotaExhausted` tipado. Brave por mês (padrão 900) e Places por dia. Visível em `/doctor`, `/status` e no relatório da missão.
+* **Consequências:** nenhuma origem de segundo plano consome a cota da conversa do Senhor; a política de modelos (ADR-053) ganha um limitador por volume, não só por custo.
+* **Execução (26/11/2026, Sprint 2):** grupos interativo (user, telegram, daemon, subagent), missão (mission, cron, loop) e fundo (memory, classifier); limite diário e 20/min só para `:free` do OpenRouter, janela por minuto no banco (vale entre processos); reservas escalam com teto de 50; Brave mensal e Places diário na mesma `quota.db`; `quota.db*` é estado protegido.
+
+### ADR-057: Telegram bidirecional [v0.5.4]
+* **Status:** Aprovado (25/11/2026). Emenda o ADR-032 e o ADR-016.
+* **Contexto:** O bot só recebe `callback_query`; o Senhor quer falar com o ORION fora do terminal e parar envios na hora.
+* **Decisão:** o daemon aceita `message` só do `chat_id` da allowlist (outro remetente: ignorado e auditado). Texto vira prompt na thread "telegram" da daily com `origin=telegram`. Comandos `/status`, `/pausar`, `/retomar`, `/hoje`. Botões de aprovação seguem; NUCLEAR nunca é aprovado pelo Telegram; PRESENÇA só com `telegram.allow_presence: true` (padrão falso). O conteúdo recebido conta como entrada do Senhor, mas a sessão do Telegram nunca recebe segredos de volta.
+* **Consequências:** o Telegram vira canal de comando: o token do bot é segredo protegido (ADR-042) e a perda do celular é mitigada por `/pausar` local e revogação do token.
+* **Execução (26/11/2026, Sprint 2):** um único laço `getUpdates` despacha texto e botões (evita o 409 de dois long polls); opt-in de Presença em `daemon.notifications.telegram_allow_presence`; sem opt-in a mensagem sai sem botões.
+
+### ADR-058: Navegador — Playwright MCP com Brave em perfil dedicado [v0.5.4]
+* **Status:** Aprovado (25/11/2026).
+* **Contexto:** O Senhor usa o Brave. As plataformas exigem login. Usar o perfil pessoal exporia banco e e-mail e dependeria do navegador aberto às 7h. O modo extensão do Playwright MCP é documentado só para Chrome e Edge (verificado em 25/11/2026).
+* **Decisão:** Playwright MCP (versão fixa) com `--executable-path` do Brave e `--user-data-dir ~/.orion/browser/brave-orion`, headed e persistente, desligado por padrão; o Senhor loga uma vez por `orion setup browser`. Leitura e navegação são LIVRE; cliques e digitação são CLASSIFICADA no interativo e EXTERNA (negados) em missão ou sessão contaminada nos domínios do `plataformas.yaml`. Envios reais só por adaptadores deterministas que chamam o OutboundGate. CAPTCHA, 2FA ou alerta anti-bot: parar, screenshot, Telegram; nunca contornar. O modo extensão no Brave fica opcional, sujeito a teste manual na Sprint 3.
+* **Consequências:** custo de tokens baixo (adaptadores em vez de snapshots), quebra de seletor vira alerta e não envio errado; exige tools diferidas (ADR-052) para não inchar o prompt.
+
+### ADR-059: OutboundGate e a faixa EXTERNA [v0.5.4]
+* **Status:** Aprovado (25/11/2026). Emenda o ADR-046.
+* **Contexto:** Proposta ou mensagem a um lead é irreversível e fala em nome da TalkCode. Um LLM free lendo texto de terceiros pode ser induzido a mudar destino, citar preço ou vazar contato.
+* **Decisão:**
+  1. Quinta faixa do PEP, **EXTERNA**: toda mensagem a terceiros. Só a porta `OutboundPort` a atende; qualquer outro caminho (tool genérica, `run_command`, subagent, hook) é negado.
+  2. Validadores deterministas, nesta ordem: template travado por hash do esqueleto e tamanho máximo dos slots; proibições (preço, moeda, contato, link fora da allowlist, placeholder vazio, vazamento de prompt); destino e tipo só do registro estruturado (`prospector.db`), nunca do texto lido (sessão contaminada, ADR-049); deduplicação (1 por projeto e por empresa em 30 dias) e supressão (opt-out); teto por plataforma por dia e mês, ritmo aleatório e horário comercial; estágio `shadow|approve|auto`; interruptor (`/pausar`).
+  3. Configuração do gate é estado protegido (ADR-037): o ORION não sobe tetos nem estágio; recuo de estágio é automático, subida só pelo Senhor.
+  4. Auditoria própria de cada envio.
+* **Consequências:** o LLM escreve, o código decide se sai. Falso positivo (proposta legítima recusada) é preferível a vazamento; o motivo volta ao modelo para corrigir os slots.
+
+### ADR-060: Workspaces de negócio fora do repositório e escopo `org` [v0.5.4]
+* **Status:** Aprovado (25/11/2026).
+* **Contexto:** O prospector é negócio da TalkCode, não produto. O `FactScope.ORG` existe, mas é rebaixado para global.
+* **Decisão:** dados e código de negócio vivem em `~/.orion/workspaces/<org>/` (fonte da verdade em Markdown, `prospector.db`, MCP próprio, skills). O repositório só ganha capacidades genéricas. Fatos ditos no workspace vão para `scope=org`, entrando no core só quando a sessão está nele. Editar `empresa.md` é CLASSIFICADA reversível com snapshot. Credenciais de terceiros (Google, Brave) ficam em `~/.orion/secrets/` ou `~/.orion/.env`, estado protegido.
+* **Consequências:** o repositório segue público sem dados de cliente; o mesmo núcleo serve outras orgs e a persona "Guideon".
+* **Execução (26/11/2026, Sprint 2):** dentro de `~/.orion/workspaces/<org>/`, "project" vira `org`; `org` fora do workspace é recusado (nunca vira global).
+
+### ADR-061: Confiança que aprende e autoextensão [v0.5.4]
+* **Status:** Aprovado (25/11/2026). Emenda o ADR-017 e o ADR-046.
+* **Contexto:** O trust ledger guarda comandos exatos e não aprende com aprovações do Telegram. O Senhor quer um ORION que aprenda o que pode fazer sem perguntar e se estenda sozinho, sem nunca subir a própria permissão.
+* **Decisão:**
+  1. Assinatura por classe (programa + subcomando + forma dos argumentos + escopo) com placar de aprovações e recusas de todos os canais.
+  2. Promoção só por oferta explícita aceita pelo Senhor (N aprovações em >= 2 dias, nenhuma recusa nem `/undo`); visível e revogável em `/trust`.
+  3. Rebaixamento automático por `/undo`, falha com dano ou recusa; decaimento por desuso.
+  4. Teto: até PRESENÇA. NUCLEAR, blocklist, EXTERNA e estado protegido nunca são aprendidos.
+  5. `extension_install` (MCP ou skill) é CLASSIFICADA reversível, passa pela `spawn_policy` e grava com snapshot; com classe confiável e fonte na allowlist, roda sem perguntar.
+* **Consequências:** a fricção cai com o uso sem aprendizado silencioso. O ORION nunca edita o próprio PEP nem o trust ledger por tool.
+* **Execução (26/11/2026, Sprint 2):** classe só para `run_command`; também nunca cobre `sudo`, arquivo sensível, sessão contaminada ou subagent; o ledger exato do ADR-017 segue no estágio 1 do `auto` (aposentadoria recomendada depois de uso real). Autoextensão fica na Sprint 3.
+
+* **Emenda ao ADR-032 [v0.5.4] (25/11/2026, ADR-057):** o Telegram passa a receber texto do `chat_id` permitido como prompt; a regra de nenhuma aprovação nuclear remota continua.
+* **Emenda ao ADR-046 [v0.5.4] (25/11/2026, ADR-059):** quinta faixa **EXTERNA** (mensagem a terceiros), atendida só pelo OutboundGate; nenhum modo, nem `full`, a executa por outro caminho.
+* **Emenda ao ADR-048 [v0.5.4] (25/11/2026, proposta, fora da v0.5.4):** manutenção do sistema por delegação estreita: com o dono presente uma vez, uma regra polkit libera só `pkcon refresh/update` (PackageKit) para o usuário, além de `flatpak --user` e `fwupd`. Implementação junto do Zelador ocioso. Instalar pacote novo continua PRESENÇA.

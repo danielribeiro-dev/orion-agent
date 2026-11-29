@@ -125,6 +125,12 @@ class LocalRuntimeProvider(BaseRuntimeProvider):
             for tool_inst in extra_tools:
                 self.register_tool(tool_inst)
 
+    def set_askpass(self, broker: Any) -> None:
+        """Askpass do ORION para o ``sudo`` do ``run_command`` (ADR-048)."""
+        tool = self._tools.get("run_command")
+        if tool is not None and hasattr(tool, "set_askpass"):
+            tool.set_askpass(broker)
+
     def set_hooks(self, hooks: HookRunner | None) -> None:
         """Attach the PreToolUse/PostToolUse hook runner (hooks never approve, only block)."""
         self._hooks = hooks
@@ -251,10 +257,21 @@ class LocalRuntimeProvider(BaseRuntimeProvider):
         except Exception as exc:
             logger.exception("LocalRuntimeProvider: unhandled error in tool '%s'", tool)
             self._pep.record_result(action.event_id, tool, False, str(exc))
+            self._pep.forget_approval(action.event_id)
             return RuntimeResult.fail(f"'{tool}' raised an unexpected error: {exc}")
+        snapshot = self._pep.take_snapshot(action.event_id)
+        if snapshot is not None:
+            # A linha do turno mostra o lixo do ORION e o atalho para desfazer (ADR-047).
+            result.metadata["snapshot_id"] = snapshot.id
+            result.metadata["snapshot_files"] = snapshot.file_count
         self._pep.record_result(
             action.event_id, tool, result.success, "" if result.success else (result.error or "")
         )
+        if result.success:
+            ran = action.model_copy(update={"params": params})
+            self._pep.record_action_success(ran, int(result.metadata.get("exit_code", 0) or 0))
+        else:
+            self._pep.forget_approval(action.event_id)
         if self._hooks is not None:
             await self._hooks.run(
                 "PostToolUse",
@@ -285,6 +302,10 @@ class LocalRuntimeProvider(BaseRuntimeProvider):
 
     async def _dispatch_impl(self, impl: Any, params: dict[str, Any]) -> RuntimeResult:
         """Dispatch parameters to tool implementation supporting either run or execute."""
+        if getattr(impl, "offload", False) is True and hasattr(impl, "run"):
+            # Sprint 2.1: a tool roda "em segunda mão"; o loop (Telegram, TUI, voz) segue ouvindo.
+            offloaded: RuntimeResult = await asyncio.to_thread(_run_in_own_loop, impl, params)
+            return offloaded
         if hasattr(impl, "run"):
             res = impl.run(**params)
         elif hasattr(impl, "execute"):
@@ -305,3 +326,9 @@ class LocalRuntimeProvider(BaseRuntimeProvider):
     @property
     def available_tools(self) -> list[str]:
         return sorted(list(self._tools.keys()))
+
+
+def _run_in_own_loop(impl: Any, params: dict[str, Any]) -> RuntimeResult:
+    """Executa ``impl.run`` num loop novo, na thread de trabalho do ``asyncio.to_thread``."""
+    result: RuntimeResult = asyncio.run(impl.run(**params))
+    return result

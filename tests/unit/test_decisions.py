@@ -298,7 +298,7 @@ class TestPromptLayers:
         session = make_session(provider)
         await session.run_turn("oi")
         system = provider.requests[0].messages[0].text
-        assert "<COGNITIVE_MANIFEST>" in system
+        assert "<orion_core>" in system and 'Address him as "Senhor"' in system  # core (ADR-050)
         assert "deploy-seguro" in system and "Faz deploy com rollback" in system
         assert "Sempre trate o usuário por Senhor." in system
         assert LAYER_BREAK not in system  # providers sem cache recebem camadas coladas

@@ -30,7 +30,8 @@ from orion.memory.models import VectorRecord
 if TYPE_CHECKING:
     pass
 
-_DEFAULT_DB_PATH = Path.home() / ".orion" / "timeline.db"
+def _default_db_path() -> Path:
+    return Path.home() / ".orion" / "timeline.db"
 _EMBED_MODEL = "BAAI/bge-small-en-v1.5"
 _EMBED_DIM = 384
 _DEDUP_THRESHOLD = 0.92  # Cosine similarity threshold for deduplication
@@ -163,11 +164,12 @@ class VectorStore:
 
     def __init__(
         self,
-        db_path: Path = _DEFAULT_DB_PATH,
+        db_path: Path | None = None,
         *,
         local_only: bool = True,
         cache_dir: Path | None = None,
     ) -> None:
+        db_path = db_path or _default_db_path()
         self._db_path = db_path
         self._conn: aiosqlite.Connection | None = None
         self._model: Any | None = None  # fastembed.TextEmbedding (lazy loaded)

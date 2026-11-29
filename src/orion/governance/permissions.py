@@ -7,6 +7,7 @@ Reference: docs/architecture/GOVERNANCE_PEP.md
 
 from __future__ import annotations
 
+import os
 from enum import IntEnum
 from pathlib import Path
 
@@ -80,6 +81,17 @@ TOOL_LEVELS: dict[str, ActionLevel] = {
     "presence_rule_create": ActionLevel.LEVEL_3,
     "presence_rule_delete": ActionLevel.LEVEL_3,
     "presence_rule_list": ActionLevel.LEVEL_0,
+    # Reversibilidade (v0.5.3 Sprint 2): restaura snapshot do lixo do ORION (faixa Livre).
+    "undo_last": ActionLevel.LEVEL_2,
+    # Desktop (v0.5.4 Sprint 1, ADR-054): a faixa decide; o nível só ordena a execução.
+    "launch_app": ActionLevel.LEVEL_2,
+    "open_url": ActionLevel.LEVEL_2,
+    "screenshot": ActionLevel.LEVEL_1,
+    "clipboard_read": ActionLevel.LEVEL_1,
+    "clipboard_write": ActionLevel.LEVEL_2,
+    # Sessões e daily (v0.5.3 Sprint 3, ADR-051): só organizam o transcript do ORION.
+    "session_branch": ActionLevel.LEVEL_0,
+    "session_switch": ActionLevel.LEVEL_0,
 }
 
 #: Tools que abrem modal no terminal: nunca rodam em paralelo com outras.
@@ -164,6 +176,25 @@ class WorkspaceScope:
     def default(cls) -> WorkspaceScope:
         """Return a scope anchored at the current working directory."""
         return cls([Path.cwd()])
+
+    @classmethod
+    def user_space(cls, workspace: Path | None = None, home: Path | None = None) -> WorkspaceScope:
+        """Espaço do usuário (ADR-046): ``$HOME``, montagens do usuário e o workspace atual.
+
+        O workspace é filtro de relevância, não fronteira; ele só entra como raiz quando está
+        fora do ``$HOME`` (ex.: um clone em ``/tmp``). Caminhos sensíveis continuam escalando no
+        PEP, e ``/etc``, ``/usr`` e ``/var`` ficam fora.
+        """
+        base = (home or Path.home()).expanduser()
+        user = base.name or os.environ.get("USER", "")
+        roots = [base]
+        for mount in (Path("/media") / user, Path("/run/media") / user, Path("/mnt") / user):
+            if user and mount.is_dir():
+                roots.append(mount)
+        scope = cls(roots)
+        if workspace is not None and not scope.is_allowed(workspace):
+            scope.add_root(workspace)
+        return scope
 
     def is_allowed(self, path: Path | str) -> bool:
         """Return True if *path* is inside at least one authorised root."""

@@ -57,7 +57,11 @@ v0.5.1  ── Horizon: identidade visual e estabilidade da TUI [EM EXECUÇÃO]
   │        (tokens rule/faint/sel, banner lateral, menu, PEP; harness tests/lab e bugs V-05, V-06, V-09 a V-17)
 v0.5.2  ── Bridge: tela cheia, movimento do agente e instalação sem venv [IMPLEMENTADA; rodada real pendente]
   │        (fullscreen com input vivo e fila, pensamento recolhível, memória legível, orion update)
-v0.5.3  ── [PROPOSTO] Memória Viva e Núcleo Enxuto (ADR-027; R-06, R-16, R-17)
+v0.5.3  ── Memória Viva e Núcleo Livre [CONGELADA: Sprints 0 a 4.1 implementadas; 5 e 6 depois da v0.5.4] — docs/planning/versions/v0.5.3/
+  │        (ADR-046 a 053; governança por reversibilidade, sessões e daily, Mordomo, modelos por função)
+v0.5.4  ── Mãos Livres [SPEC, versão de emergência] — docs/planning/versions/v0.5.4/
+  │        (ADR-054 a 061; autonomia v3, missões, cota de requisições, Telegram bidirecional, Brave, OutboundGate; Prospector TalkCode fora do repo)
+v0.5.5  ── Skills da experiência (antiga v0.5.4)
   │
 v0.6.0  ── Ambient Mode & Headless Voice Pipeline
   │        (openWakeWord, Faster-Whisper, Piper TTS sobre o daemon, "Senhor, posso executar...")

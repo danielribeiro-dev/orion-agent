@@ -129,7 +129,7 @@ class TestHeadlessSession:
             sink=IpcSink(self.events.append),
             origin="daemon",
         )
-        s.set_model("anthropic/claude-sonnet-4-5")
+        s.set_model("anthropic/claude-sonnet-4.5")
         return s
 
     async def test_turn_streams_through_ipc_and_ledger_has_origin(self, session: AgentSession) -> None:
@@ -159,7 +159,7 @@ class TestOriginBudget:
         guard.check(origin="cron")
         ledger.record_turn_cost(
             provider="anthropic",
-            model="anthropic/claude-sonnet-4-5",
+            model="anthropic/claude-sonnet-4.5",
             usage=TokenUsage(prompt_tokens=100_000, completion_tokens=10_000, total_tokens=110_000),
             origin="cron",
         )

@@ -24,6 +24,10 @@ class BaseTool(ABC):
     description: ClassVar[str] = ""
     input_schema: ClassVar[dict[str, Any]] = {"type": "object", "properties": {}}
     read_only: ClassVar[bool] = False
+    #: I/O de disco pesado e síncrono (caminhada, leitura grande): roda numa thread com loop
+    #: próprio para o event loop seguir vivo (v0.5.4 Sprint 2.1). Só para tools sem estado
+    #: preso ao loop principal (sem locks/clients asyncio compartilhados).
+    offload: ClassVar[bool] = False
 
     @abstractmethod
     async def run(self, **params: Any) -> RuntimeResult:

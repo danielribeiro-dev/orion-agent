@@ -22,8 +22,10 @@ import aiosqlite
 
 from orion.memory.models import DayMarkerRecord, TimelineRecord
 
+
 # Default location for the timeline database
-_DEFAULT_DB_PATH = Path.home() / ".orion" / "timeline.db"
+def _default_db_path() -> Path:
+    return Path.home() / ".orion" / "timeline.db"
 
 # DDL — executed once on first initialization
 _SCHEMA_SQL = """
@@ -90,7 +92,8 @@ class TimelineManager:
         await tm.close()
     """
 
-    def __init__(self, db_path: Path = _DEFAULT_DB_PATH) -> None:
+    def __init__(self, db_path: Path | None = None) -> None:
+        db_path = db_path or _default_db_path()
         self._db_path = db_path
         self._conn: aiosqlite.Connection | None = None
 

@@ -139,14 +139,11 @@ class TestMemorizeTool:
         assert result.success is False
         assert "value" in result.error.lower()
 
-    def test_invalid_category(self, memorize_tool):
-        result = memorize_tool.execute({
-            "key": "k",
-            "value": "v",
-            "category": "INVALID_CATEGORY",
-        })
-        assert result.success is False
-        assert "category" in result.error.lower()
+    def test_free_category_is_normalized(self, memorize_tool, store):
+        """v0.5.3 (M-11): categorias abertas, normalizadas; as antigas viram sugestões."""
+        result = memorize_tool.execute({"key": "k", "value": "v", "category": "editor favorito"})
+        assert result.success is True
+        assert store.get("k").category == "EDITOR_FAVORITO"
 
     def test_invalid_status(self, memorize_tool):
         result = memorize_tool.execute({

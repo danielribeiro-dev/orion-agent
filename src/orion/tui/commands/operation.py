@@ -34,17 +34,37 @@ class DiffCommand(BaseSlashCommand):
 
 class UndoCommand(BaseSlashCommand):
     name = "/undo"
-    description = "Desfaz atomicamente a última mutação de arquivo da sessão"
-    usage = "/undo"
+    description = "Desfaz a última mutação (edição ou lixo do ORION); list mostra os snapshots"
+    usage = "/undo [list | <id>]"
 
     async def execute(self, args: str, context: CommandContext) -> CommandResult:
-        change = context.session.tracker.undo()
-        if change is None:
-            return CommandResult(success=True, output_message="Nada para desfazer.")
-        path = change.path
-        if path.is_relative_to(context.session.workspace):
-            path = path.relative_to(context.session.workspace)
-        return CommandResult(success=True, output_message=f"Desfeito: {path}")
+        session = context.session
+        arg = args.strip()
+        if arg in ("list", "ls", "lista"):
+            return self._list(context)
+        if arg:
+            summary = await session._undo_snapshot(arg)
+            if summary is None:
+                return CommandResult(success=False, output_message=f"Snapshot '{arg}' não encontrado. Veja /undo list.")
+            return CommandResult(success=True, output_message=summary)
+        summary = await session.undo_latest()
+        return CommandResult(success=True, output_message=summary or "Nada para desfazer.")
+
+    @staticmethod
+    def _list(context: CommandContext) -> CommandResult:
+        from datetime import datetime
+
+        snaps = context.session.reversibility.list()
+        if not snaps:
+            return CommandResult(success=True, output_message="O lixo do ORION está vazio.")
+        table = Table(box=None, show_header=True, header_style="text_dim", pad_edge=False)
+        for column in ("id", "quando", "itens", "comando", ""):
+            table.add_column(column, style="text_primary" if column == "id" else "text_dim", overflow="fold")
+        for snap in snaps[:20]:
+            when = datetime.fromtimestamp(snap.created_at).strftime("%d/%m %H:%M")
+            table.add_row(snap.id, when, snap.summary(), snap.command[:60], "✔ restaurado" if snap.restored else "")
+        context.console.print(table)
+        return CommandResult(success=True, data=snaps)
 
 
 class RunCommand(BaseSlashCommand):
@@ -109,6 +129,11 @@ class DoctorCommand(BaseSlashCommand):
         except Exception:
             checks.append(("RAM livre", False, "indisponível"))
         checks.append(("Memória (fatos)", session.facts is not None, str(session.home / "facts.db")))
+        checks.extend(_freedom_checks(session.home))
+        checks.extend(_governance_checks(session))
+        checks.extend(_model_checks(session))
+        checks.extend(_quota_checks(session))
+        checks.extend(await _daemon_env_checks(session))
         from orion.install import diagnose
 
         checks.extend(diagnose())
@@ -125,6 +150,237 @@ class DoctorCommand(BaseSlashCommand):
             )
         context.console.print(orion_panel(table, brand_title("Diagnóstico do Ambiente")))
         return CommandResult(success=all(ok for _, ok, _ in checks), data=checks)
+
+
+def _quota_checks(session: Any) -> list[tuple[str, bool, str]]:
+    """Cota de requisições por origem (ADR-056)."""
+    quota = getattr(session, "quota", None)
+    if quota is None:
+        return []
+    try:
+        snap = quota.snapshot()
+    except Exception as exc:  # noqa: BLE001
+        return [("Cota de requisições", False, f"indisponível: {exc}")]
+    lines = snap.lines()
+    ok = snap.used < snap.limit
+    out = [("Cota (OpenRouter free)", ok, " · ".join(lines[:2]))]
+    out += [("", True, line) for line in lines[2:]]
+    if not snap.limit_known:
+        out.append(("Teto diário", False, "não lido: o daemon lê /api/v1/key; a missão só liga com >= 1000"))
+    return out
+
+
+async def _daemon_env_checks(session: Any) -> list[tuple[str, bool, str]]:
+    """Ambiente gráfico na unit do daemon (launch_app/screenshot pelo daemon, Sprint 2)."""
+    from orion.daemon.service import ServiceManager
+
+    try:
+        manager = ServiceManager(home=session.home)
+        if not manager.unit_path.exists():
+            return []
+        missing = await manager.missing_graphic_env()
+    except Exception as exc:  # noqa: BLE001
+        return [("Daemon: ambiente gráfico", False, f"indisponível: {exc}")]
+    if missing:
+        return [("Daemon: ambiente gráfico", False, f"faltam {', '.join(missing)}; rode /daemon enable de novo numa sessão gráfica")]
+    return [("Daemon: ambiente gráfico", True, "DISPLAY/WAYLAND, D-Bus e XDG_RUNTIME_DIR importados")]
+
+
+_LINK_LABEL = {
+    "ok": "ok",
+    "gone": "fora do catálogo",
+    "cooldown": "pausa",
+    "no_key": "sem chave",
+    "paid_in_free": "pago em modo free",
+    "unknown_id": "ID desconhecido",
+    "incapable": "sem capacidade",
+}
+
+
+def _model_checks(session: Any) -> list[tuple[str, bool, str]]:
+    """Modelos por função e catálogo vivo (ADR-053, Sprint 4.1A, CA-31)."""
+    from orion.gateway.models import ComplexityTier
+
+    policy = getattr(session, "model_policy", None)
+    if policy is None:
+        return []
+    billing = policy.billing
+    out: list[tuple[str, bool, str]] = [
+        (
+            "Modelos (billing)",
+            True,
+            "free: Mordomo, classificador e subagents só com :free ou local"
+            if billing == "free"
+            else "paid: cadeia paga com a free de reserva",
+        )
+    ]
+    catalog = policy.catalog
+    if catalog is not None:
+        age = catalog.age
+        if age is None:
+            detail = "sem cópia local; renova em segundo plano quando há chave do OpenRouter"
+        else:
+            hours = int(age.total_seconds() // 3600)
+            detail = f"{len(catalog)} modelos · atualizado há {hours} h"
+        if catalog.last_error:
+            detail += f" · última renovação falhou: {catalog.last_error}"
+        out.append(("Catálogo OpenRouter", catalog.trusted, detail))
+    try:
+        spent = session.ledger.spent_by_origin()
+    except Exception:
+        spent = {}
+    rows = (
+        ("Mordomo (memory)", "memory", None, "memory"),
+        ("Classificador", "classifier", None, "classifier"),
+        ("Subagents (balanced)", "subagent", ComplexityTier.BALANCED, "subagent"),
+    )
+    for label, role, tier, origin in rows:
+        links = policy.inspect(role, tier)
+        parts = []
+        for link in links:
+            state = _LINK_LABEL.get(link.state, link.state)
+            if link.until is not None:
+                state += f" até {link.until.astimezone().strftime('%H:%M')}"
+            parts.append(f"{link.model_id} ({state})")
+        detail = " › ".join(parts) or "cadeia vazia"
+        error = policy.last_error.get(role)
+        if error:
+            detail += f" · último erro: {error}"
+        cost = spent.get(origin, 0.0)
+        detail += f" · hoje US$ {cost:.3f}".replace(".", ",")
+        out.append((label, any(link.usable for link in links), detail))
+    return out
+
+
+def _governance_checks(session: Any) -> list[tuple[str, bool, str]]:
+    """Modo, classificador e lixo do ORION (v0.5.3 Sprint 2, ADR-046/047)."""
+    from orion.tui.session import MODE_ALIASES
+
+    out: list[tuple[str, bool, str]] = []
+    raw_mode = str(session.settings.effective.mode or "")
+    if raw_mode in MODE_ALIASES:
+        out.append(
+            (
+                "Modo",
+                False,
+                f"settings.json usa '{raw_mode}' (nome antigo); vale como '{MODE_ALIASES[raw_mode].value}'. "
+                "Troque pelo nome novo: plan, ask, auto ou full.",
+            )
+        )
+    else:
+        out.append(("Modo", True, f"{session.mode.value} (faixas: livre, classificada, presença, nuclear)"))
+    stage2 = "cadeia classifier (cega a saídas de tool)" if session.online else "sem modelo: dúvidas vão ao Senhor"
+    cap = session.budget.origin_budget_usd.get("classifier")
+    out.append(("Classificador", True, f"regras + ledger + {stage2}" + (f" · teto US$ {cap:.2f}/dia".replace(".", ",") if cap else "")))
+    try:
+        snaps = session.reversibility.list()
+        used = sum(s.bytes for s in snaps) / 1024**3
+        out.append(("Lixo do ORION", True, f"{len(snaps)} snapshot(s) · {used:.2f} GiB de 10 GiB · 7 dias (/undo list)".replace(".", ",", 1)))
+    except OSError as exc:
+        out.append(("Lixo do ORION", False, f"indisponível: {exc}"))
+    return out
+
+
+def _freedom_checks(home: Any) -> list[tuple[str, bool, str]]:
+    """sudo, presença, web e busca (v0.5.3 Sprint 1, ADR-048/049). Nada aqui lê segredos."""
+    import os
+
+    from orion.gateway.credentials import read_env_file
+    from orion.governance.askpass import SUDO_KEYRING_MARKER
+    from orion.runtime.tools.web_policy import legacy_allowlist_notice, load_blocklist
+
+    out: list[tuple[str, bool, str]] = []
+    sudo = shutil.which("sudo")
+    out.append(
+        (
+            "sudo (askpass)",
+            sudo is not None,
+            "sudo -A pela sessão; o sudo guarda a autorização por terminal (timestamp_type), "
+            "então sem chaveiro cada comando pede a senha" if sudo else "sudo não encontrado",
+        )
+    )
+    keyring = (home / SUDO_KEYRING_MARKER).exists()
+    out.append(
+        (
+            "Senha do sudo lembrada",
+            True,
+            "no chaveiro do sistema (orion setup sudo --forget desfaz)"
+            if keyring
+            else "não (opcional: orion setup sudo)",
+        )
+    )
+    display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    polkit = shutil.which("pkexec") is not None and display
+    try:
+        import pam  # noqa: F401
+
+        pam_ok = True
+    except ImportError:
+        pam_ok = False
+    out.append(
+        (
+            "Presença nuclear",
+            polkit or pam_ok,
+            "polkit (diálogo do sistema)" if polkit else "PAM com senha mascarada" if pam_ok else "indisponível: nuclear será negado",
+        )
+    )
+    blocked = load_blocklist(home)
+    out.append(("Web", True, f"aberta · {len(blocked)} domínio(s) bloqueado(s) (/web list)"))
+    notice = legacy_allowlist_notice(home)
+    if notice:
+        out.append(("Allowlist antiga", False, notice))
+    providers = []
+    if os.environ.get("BRAVE_API_KEY") or read_env_file(home).get("BRAVE_API_KEY"):
+        providers.append("brave")
+    try:
+        import ddgs  # noqa: F401
+
+        providers.append("ddgs")
+    except ImportError:
+        pass
+    providers.append("duckduckgo")
+    out.append(("Busca web", True, " › ".join(providers) + " (BRAVE_API_KEY no ~/.orion/.env melhora)"))
+    return out
+
+
+class WebCommand(BaseSlashCommand):
+    name = "/web"
+    description = "Web aberta: bloquear, desbloquear e listar domínios"
+    usage = "/web list · /web block <domínio> · /web unblock <domínio>"
+
+    async def execute(self, args: str, context: CommandContext) -> CommandResult:
+        from orion.runtime.tools.web_policy import load_blocklist, normalize_domain, save_blocklist
+
+        home = context.session.home
+        verb, _, rest = args.strip().partition(" ")
+        verb = verb.lower() or "list"
+        blocked = list(load_blocklist(home))
+        if verb in ("block", "bloquear", "unblock", "desbloquear"):
+            domain = normalize_domain(rest)
+            if domain is None:
+                context.console.print(Text(f"✖ domínio inválido: {rest.strip() or '(vazio)'}", style="diff_del"))
+                return CommandResult(success=False, output_message="domínio inválido")
+            if verb in ("block", "bloquear"):
+                blocked = sorted({*blocked, domain})
+                message = f"✔ {domain} bloqueado (vale na hora, inclusive subdomínios)"
+            else:
+                if domain not in blocked:
+                    context.console.print(Text(f"● {domain} não estava bloqueado", style="text_dim"))
+                    return CommandResult(success=True, output_message="sem mudança")
+                blocked = [d for d in blocked if d != domain]
+                message = f"✔ {domain} desbloqueado"
+            save_blocklist(blocked, home)
+            context.console.print(Text(message, style="status_ok"))
+            return CommandResult(success=True, data=blocked)
+        if verb not in ("list", "listar"):
+            context.console.print(Text(f"uso: {self.usage}", style="text_dim"))
+            return CommandResult(success=False, output_message="uso inválido")
+        if not blocked:
+            context.console.print(Text("● web aberta, nenhum domínio bloqueado · /web block <domínio>", style="text_dim"))
+        else:
+            for domain in blocked:
+                context.console.print(Text(f"✖ {domain}", style="text_primary"))
+        return CommandResult(success=True, data=blocked)
 
 
 class CostCommand(BaseSlashCommand):

@@ -16,7 +16,7 @@ ADR-004: Triple Memory Architecture
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from orion.memory.models import FactCategory, FactEntry, FactStatus
@@ -34,7 +34,7 @@ _CATEGORY_ORDER = [
     FactCategory.INFRASTRUCTURE,
 ]
 
-_CATEGORY_LABELS: dict[FactCategory, str] = {
+_CATEGORY_LABELS: dict[str, str] = {
     FactCategory.USER_PREFERENCE: "● User Preferences",
     FactCategory.PROJECT_ARCHITECTURE: "● Project Architecture",
     FactCategory.CODING_STANDARD: "● Coding Standards",
@@ -43,9 +43,14 @@ _CATEGORY_LABELS: dict[FactCategory, str] = {
 
 _STATUS_BADGE: dict[FactStatus, str] = {
     FactStatus.CONFIRMED: "✔ CONFIRMED",
-    FactStatus.INFERRED: "› INFERRED",
+    FactStatus.PROVISIONAL: "› PROVISIONAL",
     FactStatus.DEPRECATED: "✖ DEPRECATED",
 }
+
+
+def _label(category: str) -> str:
+    """Categoria aberta (M-11): rótulo conhecido ou o próprio nome legível."""
+    return _CATEGORY_LABELS.get(category) or "● " + category.replace("_", " ").title()
 
 
 class MemoryFileSyncer:
@@ -133,7 +138,7 @@ class MemoryFileSyncer:
 
     def _render_lines(self, facts: list[FactEntry]) -> list[str]:
         """Build the full MEMORY.md line list from sorted facts."""
-        now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
+        now_str = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
         lines: list[str] = [
             "# O.R.I.O.N — Memory Ledger",
             "",
@@ -142,18 +147,18 @@ class MemoryFileSyncer:
         ]
 
         # Group by category
-        by_category: dict[FactCategory, list[FactEntry]] = {
-            cat: [] for cat in _CATEGORY_ORDER
-        }
+        by_category: dict[str, list[FactEntry]] = {cat.value: [] for cat in _CATEGORY_ORDER}
         for fact in facts:
-            by_category[fact.category].append(fact)
+            by_category.setdefault(fact.category, []).append(fact)
+        known = [cat.value for cat in _CATEGORY_ORDER]
+        order = known + sorted(c for c in by_category if c not in known)
 
-        for category in _CATEGORY_ORDER:
+        for category in order:
             category_facts = by_category[category]
             if not category_facts:
                 continue
 
-            label = _CATEGORY_LABELS[category]
+            label = _label(category)
             lines.append(f"## {label}")
             lines.append("")
 
@@ -161,7 +166,10 @@ class MemoryFileSyncer:
                 badge = _STATUS_BADGE[fact.status]
                 confidence_pct = int(fact.confidence * 100)
                 lines.append(f"- **{fact.key}**: `{fact.value}`")
-                lines.append(f"  - Status: {badge} · Confidence: {confidence_pct}% · Source: `{fact.source}`")
+                scope = fact.scope.value if fact.scope_ref is None else f"{fact.scope.value}:{fact.scope_ref}"
+                lines.append(
+                    f"  - Status: {badge} · Confidence: {confidence_pct}% · Source: `{fact.source}` · Scope: `{scope}`"
+                )
 
             lines.append("")
 

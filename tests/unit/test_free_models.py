@@ -23,12 +23,12 @@ def _any(_spec: object) -> bool:
 
 
 def test_catalog_has_free_models_with_tools_and_zero_cost() -> None:
-    assert "google/gemma-4-31b-it:free" in FREE and len(FREE) == 4
+    assert "google/gemma-4-31b-it:free" in FREE and len(FREE) == 5
     for model_id in FREE:
         spec = REGISTRY.require(model_id)
         assert model_id.endswith(":free") and spec.supports_tool_use and not spec.is_local
     assert not REGISTRY.require("qwen2.5-coder:1.5b").is_free  # local não conta como free de nuvem
-    assert not REGISTRY.require("google/gemini-2.0-flash").is_free
+    assert not REGISTRY.require("google/gemini-2.5-flash").is_free
 
 
 def test_default_routing_never_picks_free() -> None:

@@ -24,7 +24,7 @@ from tests.agent_helpers import wait_until
 from tests.llm_script import say, use
 from tests.unit.test_agent_session import ScriptedProvider
 
-PARENT_MODEL = "anthropic/claude-sonnet-4-5"
+PARENT_MODEL = "anthropic/claude-sonnet-4.5"
 
 
 class GatedProvider(ScriptedProvider):

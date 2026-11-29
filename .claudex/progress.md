@@ -5,7 +5,7 @@
 - **Repositório:** `orion-agent`
 - **Fase Atual:** Fase 5 (v0.5.0 Claude-Grade Agent) **EM ANDAMENTO** 🟡 (Sprint 0 concluída; v0.4.0 implementada, tags/merge pendentes)
 - **Linhas de Código em `src/`:** ~16.300 linhas de produção
-- **Testes:** 2002 passando, cobertura global 94% (suíte completa com `.venv/bin` no PATH, medido em 09/11/2026 após a Sprint 7) ✅
+- **Testes:** 2835 passam (15 skipped), cobertura global 92,64% numa passada só, cerca de 130 s (medido em 28/11/2026, após destravar o gate de cobertura); lab 36/37 em 26/11 (cadência de stream falha também na linha de base) ✅
 
 ---
 
@@ -253,3 +253,56 @@ Especificação: `docs/planning/versions/v0.5.0/VERSION.md`. Voz e daemon de voz
 - Sprint 3 (`ac48803`): movimento (pensamento, escrita, rodapé de turno, PEP), status line PT-BR, sinais do terminal, Ctrl+O.
 - Sprint 4 (`2ebdf0f`): `memory_views.py`, `/timeline`, `/recall`, `/memory`, correções A-01..A-07.
 - Validação: suíte verde, cobertura 93,6%, lab 25 cenários verdes; capturas `tui-mcp` em 110 e 72 colunas.
+
+
+## v0.5.3 Memória Viva e Núcleo Livre
+- Rodada real (20/11/2026): Mordomo e classificador sem modelo (IDs mortos, free saturado), 15/19 IDs do OpenRouter fora do catálogo, "Chefe" voltou, `memorize` invisível, thread sem contexto, `pkill -f orion`, `sudo` cortado. Análise em `rodada-real-sprint4.md`.
+- Sprint 4.1 (20–21/11/2026): catálogo vivo, política de modelos por função (`models.billing: free|paid`, `models.roles`), segundo plano sem insistência, R-17, `memória ✖`/`classificador ✖` e `/doctor`, correções no core e recall, `memorize` com `● aprendi`/`u`, thread de repo retomada ou com semente da daily, autoproteção (`self_kill`, TUI dentro de tool, timeout do `sudo`), modo de arquivo pelo `umask`. Avaliação ao vivo dos free (US$ 0): Super VL 6/6 Mordomo, Lightning 8/8 classificador. CA-27 a CA-37 ✅ automáticos (CA-32/34/36 aguardam a rodada real 2). 2697 testes, cobertura 92,87%, lab 34 cenários.
+- Sprint 4 (17/11/2026): histórico visível ao entrar numa sessão (`history_view` sobre as entradas cruas, células adiadas na tela cheia, scrollback no clássico; CA-26), Fatos v2 com linhagem bitemporal, escopo, FTS5 e `fact_evidence` (migração com backup), core congelado `<orion_core>` no lugar do manifesto, detector de saliência, Mordomo com evidência ancorada em thread própria (`steward.py`, `live.py`), observações locais, sinais implícitos, linha `● aprendi · u desfaz` e `/memory undo`, diretivas com gatilho, recall fora do transcript (só refs) e auto-recall por FTS5. 2574 testes, cobertura 93%. CA-09, CA-10, CA-18, CA-19, CA-20 e CA-26 ✅ (roteirizados).
+- Sprint 3 (16/11/2026): `sessions.db` com FTS5 e migração com backup (`sessions/index.py`), daily por data com virada às 04:00 na primeira atividade, cartão determinístico e resumo de abertura (`daily.py`, `clock.py`), threads com link na daily, `session_branch`/`session_switch` e `/branch`/`/merge` persistidos (`navigator.py`; `BranchManager` removido), `/resume` em árvore com filtros por data e `/rename`, `--daily`; daemon e TUI em `~` na daily. Correção: modais da tela cheia engoliam `n`/`N`/`/`/`?`. 2482 testes, cobertura 93%, lab 29/29. CA-11 e CA-13 ✅; CA-12 roteirizado ✅.
+- Sprint 2 (16/11/2026): faixas por reversibilidade (`bands.py`) com blocklist rígida, classificador em dois estágios cego às saídas de tool (`classifier.py`, origem `classifier`), motor de reversibilidade com lixo do ORION e `refs/orion/undo` (`reversibility.py`), aprovação do plano com passos de presença (`grants.py`), modos `plan/ask/auto/full`, negações devolvidas ao modelo, pendências na Inbox sem humano, `/undo [list|id]` e `undo_last`. 2438 testes, cobertura 93%, lab 28/28. CA-06 e CA-08 ✅; CA-07 automático ✅ (polkit no GNOME pendente).
+- Emenda da memória (16/11/2026, `79430cf`): evidência ancorada, observações locais, sinais implícitos, pendências proativas, perfil do Senhor, turnos indexados, PT-BR sem modelo, purge, avaliação ao vivo (CA-18 a CA-25).
+- Sprint 1 (16/11/2026): askpass com peer check (sudo-rs validado), chaveiro opt-in (`orion setup sudo`), nuclear por polkit/PAM, escopo do usuário e sensíveis, ledger ligado e endurecido, web aberta com blocklist e `/web`, busca em cadeia, senha mascarada na tela cheia, `/doctor`. 2283 testes, cobertura 94%, lab verde. Pendente: validação manual do Senhor no GNOME.
+- Sprint 0 (16/11/2026): spec, pesquisa (`pesquisa-memoria-e-autonomia.md`, achados M-01..M-12 e G-01..G-10), sprints 0 a 6, ADR-046 a 052 e emendas; `system_patterns.md` §1.2 e §3; ROADMAP. Só documentação.
+
+## v0.5.4 Mãos Livres (versão de emergência, 25/11/2026)
+- [x] **Sprint 0 — Spec e ADRs** (25/11/2026): `VERSION.md`, sprints 0, 1, 2, 3, 4A, 4B e 5; ADR-054 a 061; emendas aos ADR-032, 046 e 048; verificações externas (cota OpenRouter 1000/dia só com 10 créditos, extensão Playwright não documentada no Brave, API Freelancer não confirmada, Brave Search US$ 5/mês, conta de serviço sem cota no Drive). Pendente do Senhor: `GET /api/v1/key` (`VERSION.md` §2.6).
+- [ ] Sprint 1 — Destravar a autonomia (+ rodada real 2)
+- [ ] Sprint 2 — Canal, missões e confiança
+- [ ] Sprint 3 — Mãos na web e o gate
+- [ ] Sprint 4A — Radar e planilha (pode correr antes da 3)
+- [ ] Sprint 4B — Plataformas
+- [ ] Sprint 5 — Sombra e subida de estágio
+
+### v0.5.4 Mãos Livres — Sprint 1: Destravar a autonomia (26/11/2026) ✅
+- [x] `<ambiente>` no system (porta `EnvironmentPort`, `runtime/session_env.py`); buscas sem caminho começam no HOME com poda e teto (`runtime/tools/walk.py`)
+- [x] Falha do classificador decidida pelo modo (`ClassifierVerdict.failed`, `is_reversible`, `fallback:reversible`, pendência sem humano); `full` não executa Presença (emenda do ADR-046)
+- [x] Estágio 1 de desktop, scripts do Senhor e atualização reversível por versão
+- [x] `/mode` e Shift+Tab gravam o modo; `/goal` não rebaixa `full`
+- [x] `launch_app`, `open_url`, `screenshot`, `clipboard_read/write`; `run_command` recusa app gráfico
+- [x] `max_turns` por origem, detector de laço, `TurnCheckpoint`
+- [x] Brave com teto mensal (`search_usage.json`), 402 cai no `ddgs`
+- [x] HOME isolado nos testes e guarda do `audit.log` real (CA-06); defaults de caminho lidos na hora
+- [ ] Manual no GNOME (CA-04) e rodada real 2 com a Fase D (Senhor)
+
+### v0.5.4 Mãos Livres — Sprint 2: Canal, missões e confiança (26/11/2026) ✅
+- [x] Telegram de entrada: laço único de `getUpdates`, allowlist auditada, thread "telegram" da daily, `/status` `/pausar` `/retomar` `/hoje`, `sendPhoto`, Presença só com opt-in (CA-08)
+- [x] `RequestQuota` (`quota.db`): reservas por grupo, 20/min entre processos, `/api/v1/key` a cada 6 h, Brave e Places, `/doctor` e `/status` (CA-09)
+- [x] Missões duráveis: janela, checkpoint, pendência com botões que volta aprovada, carry-over, relatório, `/pausar` imediato, pré-condição >= 1000 (CA-10, CA-11)
+- [x] `Schedule.budget_usd` por disparo e `Schedule.agent`; `schedule_create(mission=...)`
+- [x] `import-environment` no `/daemon enable`; `/doctor` avisa o que falta
+- [x] Escopo `org` (`~/.orion/workspaces/<org>/`)
+- [x] Confiança por classe, oferta única, `/trust`, rebaixamento por recusa/`/undo`/falha, decaimento (CA-12)
+- [ ] Bot real, leitura real do `/api/v1/key` e rodada real 2 (Senhor)
+
+### v0.5.4 Mãos Livres — Sprint 2.1: Mãos em segundo plano (28/11/2026) ✅
+- [x] Tools pesadas fora do event loop (`BaseTool.offload`: glob, grep, search_files, read_file)
+- [x] HOME explícito tratado como busca podada a partir do HOME (`walk.home_root`, `wants_hidden`)
+- [x] Telegram nunca calado: "digitando", aviso de fila, falha legível, log de turno
+- [x] Unit `MemoryHigh=1G`, regravada no `enable` quando desatualizada
+- [ ] Continuar a rodada real 2 (Fase E) com o daemon reinstalado (Senhor)
+
+### Manutenção (28/11/2026) ✅
+- [x] Kit de desenvolvimento do Claude Code em `.claude/` (`.claudex/tooling.md` §6)
+- [x] Gate de cobertura destravado: `AgentSession.close_stores()` + fixture `_close_agent_sessions` (conexões SQLite vazadas passavam de 1023 descritores e travavam o `select()` da tela cheia)
+

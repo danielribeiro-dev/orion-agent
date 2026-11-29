@@ -381,12 +381,12 @@ class TestClassifierEdgeCases:
 class TestRoutingDecision:
     def test_valid_decision(self) -> None:
         d = RoutingDecision(
-            selected_model="anthropic/claude-sonnet-4-5",
+            selected_model="anthropic/claude-sonnet-4.5",
             complexity=ComplexityTier.HEAVY,
             mode=RoutingMode.AUTO,
             reason="High complexity detected",
         )
-        assert d.selected_model == "anthropic/claude-sonnet-4-5"
+        assert d.selected_model == "anthropic/claude-sonnet-4.5"
         assert d.confidence == 1.0  # valor padrão
 
     def test_empty_model_raises(self) -> None:
@@ -401,7 +401,7 @@ class TestRoutingDecision:
     def test_invalid_confidence_raises(self) -> None:
         with pytest.raises(ValueError, match="confidence must be in"):
             RoutingDecision(
-                selected_model="google/gemini-2.0-flash",
+                selected_model="google/gemini-2.5-flash",
                 complexity=ComplexityTier.BALANCED,
                 mode=RoutingMode.AUTO,
                 reason="x",
@@ -410,7 +410,7 @@ class TestRoutingDecision:
 
     def test_frozen(self) -> None:
         d = RoutingDecision(
-            selected_model="google/gemini-2.0-flash",
+            selected_model="google/gemini-2.5-flash",
             complexity=ComplexityTier.BALANCED,
             mode=RoutingMode.AUTO,
             reason="balanced",
@@ -442,17 +442,17 @@ class TestModelRouterInit:
     def test_invalid_tier_model_raises(self, registry: ModelRegistry) -> None:
         bad_tier_models = {
             ComplexityTier.FAST: "nonexistent/model",
-            ComplexityTier.BALANCED: "google/gemini-2.0-flash",
-            ComplexityTier.HEAVY: "anthropic/claude-sonnet-4-5",
+            ComplexityTier.BALANCED: "google/gemini-2.5-flash",
+            ComplexityTier.HEAVY: "anthropic/claude-sonnet-4.5",
         }
         with pytest.raises(ValueError):
             ModelRouter(registry=registry, tier_models=bad_tier_models)
 
     def test_custom_tier_models(self, registry: ModelRegistry) -> None:
         custom = {
-            ComplexityTier.FAST: "google/gemini-2.0-flash-lite",
-            ComplexityTier.BALANCED: "google/gemini-2.0-flash",
-            ComplexityTier.HEAVY: "anthropic/claude-sonnet-4-5",
+            ComplexityTier.FAST: "google/gemini-2.5-flash-lite",
+            ComplexityTier.BALANCED: "google/gemini-2.5-flash",
+            ComplexityTier.HEAVY: "anthropic/claude-sonnet-4.5",
         }
         r = ModelRouter(registry=registry, tier_models=custom)
         decision = r.route("list files")
@@ -532,16 +532,16 @@ class TestModelRouterFixedMode:
         router = ModelRouter(
             registry=registry,
             default_mode=RoutingMode.FIXED,
-            fixed_model="google/gemini-2.0-flash-lite",
+            fixed_model="google/gemini-2.5-flash-lite",
         )
         # Prompt de alta complexidade
         decision = router.route("/plan Design a completely new distributed architecture")
-        assert decision.selected_model == "google/gemini-2.0-flash-lite"
+        assert decision.selected_model == "google/gemini-2.5-flash-lite"
         assert decision.mode == RoutingMode.FIXED
 
     def test_fixed_mode_always_same_model(self, registry: ModelRegistry) -> None:
         """100% de conformidade: qualquer prompt retorna o modelo fixo."""
-        fixed = "anthropic/claude-haiku-3-5"
+        fixed = "anthropic/claude-haiku-4.5"
         router = ModelRouter(
             registry=registry,
             default_mode=RoutingMode.FIXED,
@@ -568,9 +568,9 @@ class TestModelRouterFixedMode:
             router.route("any prompt")
 
     def test_set_mode_to_fixed(self, router: ModelRouter) -> None:
-        router.set_mode(RoutingMode.FIXED, fixed_model="anthropic/claude-haiku-3-5")
+        router.set_mode(RoutingMode.FIXED, fixed_model="anthropic/claude-haiku-4.5")
         assert router.mode == RoutingMode.FIXED
-        assert router.fixed_model == "anthropic/claude-haiku-3-5"
+        assert router.fixed_model == "anthropic/claude-haiku-4.5"
 
     def test_set_mode_fixed_without_model_raises(self, router: ModelRouter) -> None:
         with pytest.raises(ValueError, match="fixed_model is required"):
@@ -584,7 +584,7 @@ class TestModelRouterFixedMode:
         router = ModelRouter(
             registry=registry,
             default_mode=RoutingMode.FIXED,
-            fixed_model="google/gemini-2.0-flash-lite",
+            fixed_model="google/gemini-2.5-flash-lite",
         )
         router.set_mode(RoutingMode.AUTO)
         assert router.mode == RoutingMode.AUTO
@@ -603,7 +603,7 @@ class TestModelRouterNaturalLanguageSwitching:
         router = ModelRouter(
             registry=registry,
             default_mode=RoutingMode.FIXED,
-            fixed_model="google/gemini-2.0-flash-lite",
+            fixed_model="google/gemini-2.5-flash-lite",
         )
         decision = router.route("switch to auto mode")
         assert router.mode == RoutingMode.AUTO
@@ -613,7 +613,7 @@ class TestModelRouterNaturalLanguageSwitching:
         router = ModelRouter(
             registry=registry,
             default_mode=RoutingMode.FIXED,
-            fixed_model="google/gemini-2.0-flash-lite",
+            fixed_model="google/gemini-2.5-flash-lite",
         )
         router.route("Orion, alterne para o modo automático")
         assert router.mode == RoutingMode.AUTO
@@ -622,7 +622,7 @@ class TestModelRouterNaturalLanguageSwitching:
         router = ModelRouter(
             registry=registry,
             default_mode=RoutingMode.FIXED,
-            fixed_model="google/gemini-2.0-flash-lite",
+            fixed_model="google/gemini-2.5-flash-lite",
         )
         router.route("enable auto routing")
         assert router.mode == RoutingMode.AUTO
@@ -631,13 +631,13 @@ class TestModelRouterNaturalLanguageSwitching:
         router = ModelRouter(registry=registry)
         router.route("fix on sonnet for this session")
         if router.mode == RoutingMode.FIXED:
-            assert router.fixed_model == "anthropic/claude-sonnet-4-5"
+            assert router.fixed_model == "anthropic/claude-sonnet-4.5"
 
     def test_fix_to_flash_alias(self, registry: ModelRegistry) -> None:
         router = ModelRouter(registry=registry)
         router.route("use flash model")
         if router.mode == RoutingMode.FIXED:
-            assert router.fixed_model == "google/gemini-2.0-flash"
+            assert router.fixed_model == "google/gemini-2.5-flash"
 
     def test_unknown_model_in_natural_language_no_crash(
         self, router: ModelRouter
@@ -665,7 +665,7 @@ class TestModelRouterNaturalLanguageSwitching:
 
 class TestModelRouterSetTierModel:
     def test_set_tier_model_updates_routing(self, router: ModelRouter) -> None:
-        new_model = "anthropic/claude-haiku-3-5"
+        new_model = "anthropic/claude-haiku-4.5"
         router.set_tier_model(ComplexityTier.FAST, new_model)
         decision = router.route("/ls src/")
         assert decision.selected_model == new_model
@@ -690,13 +690,13 @@ class TestModelRouterAliases:
     @pytest.mark.parametrize(
         "alias,expected_id",
         [
-            ("opus", "anthropic/claude-opus-4-5"),
-            ("sonnet", "anthropic/claude-sonnet-4-5"),
-            ("haiku", "anthropic/claude-haiku-3-5"),
-            ("gemini", "google/gemini-2.0-flash"),
-            ("flash", "google/gemini-2.0-flash"),
-            ("deepseek", "deepseek/deepseek-r1"),
-            ("r1", "deepseek/deepseek-r1"),
+            ("opus", "anthropic/claude-opus-4.5"),
+            ("sonnet", "anthropic/claude-sonnet-4.5"),
+            ("haiku", "anthropic/claude-haiku-4.5"),
+            ("gemini", "google/gemini-2.5-flash"),
+            ("flash", "google/gemini-2.5-flash"),
+            ("deepseek", "deepseek/deepseek-r1-0528"),
+            ("r1", "deepseek/deepseek-r1-0528"),
         ],
     )
     def test_alias_resolution(self, alias: str, expected_id: str) -> None:
@@ -705,7 +705,7 @@ class TestModelRouterAliases:
 
     def test_canonical_id_passthrough(self) -> None:
         """IDs canônicos já registrados passam sem transformação."""
-        cid = "anthropic/claude-sonnet-4-5"
+        cid = "anthropic/claude-sonnet-4.5"
         resolved = ModelRouter._resolve_alias(cid)
         assert resolved == cid
 
@@ -749,7 +749,7 @@ class TestDoDCriteria:
         self, registry: ModelRegistry
     ) -> None:
         """No modo FIXED, o modelo do usuário é respeitado 100% das vezes."""
-        fixed_model = "anthropic/claude-haiku-3-5"
+        fixed_model = "anthropic/claude-haiku-4.5"
         router = ModelRouter(
             registry=registry,
             default_mode=RoutingMode.FIXED,

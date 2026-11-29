@@ -179,8 +179,9 @@ class TestResume:
     async def test_every_message_is_persisted_immediately(self, make) -> None:  # type: ignore[no-untyped-def]
         session = make(ScriptedProvider(["ok"]))
         await session.run_turn("oi")
-        kinds = [e.kind for e in session.sessions.load(session.session_id)]
-        assert kinds == ["meta", "message", "message"]
+        entries = session.sessions.load(session.session_id)
+        assert [e.kind for e in entries] == ["meta", "message", "message", "meta"]
+        assert (entries[-1].meta or {}).get("display") == "turn_summary"  # rodapé reaparece (CA-26)
 
     async def test_failed_turn_leaves_transcript_equal_to_live_history(self, make) -> None:  # type: ignore[no-untyped-def]
         provider = ScriptedProvider(["primeira"])

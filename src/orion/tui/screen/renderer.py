@@ -13,11 +13,21 @@ import time
 from collections.abc import Callable
 
 from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
+from rich.padding import Padding
 from rich.segment import Segment
 from rich.text import Text
 
 from orion.tui.screen.transcript import Cell, Line, Transcript, rasterize
-from orion.tui.stream_renderer import OrionMarkdown, StreamRenderer, collapse_output
+from orion.tui.stream_renderer import OrionMarkdown, StreamRenderer, collapse_output, marker_line
+from orion.tui.theme import ORION_COLORS
+
+
+def user_cell(text: str) -> Cell:
+    """Pedido do Senhor: ``❯ texto`` com fundo ``sel``, sem réguas (N-05)."""
+    line = Text(no_wrap=False)
+    line.append("❯ ", style=f"bold {ORION_COLORS['accent_cyan']}")
+    line.append(text, style=f"bold {ORION_COLORS['text_primary']}")
+    return Cell("user", [Text(""), Padding(line, (0, 1, 0, 0), style=f"on {ORION_COLORS['sel']}", expand=True)])
 
 
 class ScreenRenderer(StreamRenderer):
@@ -25,6 +35,13 @@ class ScreenRenderer(StreamRenderer):
 
     cancel_hint = "Esc interrompe"
     reasoning_hint = "Alt+R abre"
+    learned_hint = "u desfaz"
+    learned_at: float | None = None
+    """Quando a última linha "aprendi" apareceu (a tecla ``u`` só vale logo depois dela)."""
+
+    def learned(self, text: str) -> None:
+        super().learned(text)
+        self.learned_at = time.monotonic()
 
     def __init__(
         self,
@@ -105,7 +122,7 @@ class ScreenRenderer(StreamRenderer):
         self._start_block("thinking")
         self.transcript.add(self.thinking_cell(self._reasoning, elapsed))
 
-    def thinking_cell(self, reasoning: str, elapsed: float) -> Cell:
+    def thinking_cell(self, reasoning: str, elapsed: float | None) -> Cell:
         text = "\n".join(row for row in reasoning.rstrip().splitlines() if row.strip())
         return Cell(
             "thinking",
@@ -144,6 +161,28 @@ class ScreenRenderer(StreamRenderer):
 
     def _guide(self, text: str, style: str = "text_dim") -> None:
         self.transcript.add_renderables("print", self._guide_text(text, style))
+
+    # ── Histórico (CA-26) ───────────────────────────────────────────
+
+    def history_user(self, text: str) -> None:
+        self.transcript.add(user_cell(text))
+        self._last_block = "user"
+
+    def history_reasoning(self, text: str) -> None:
+        self.last_reasoning = text
+        self._start_block("thinking")
+        self.transcript.add(self.thinking_cell(text, None))
+
+    def history_marker(self, kind: str, label: str, text: str = "") -> None:
+        """Marca de compactação, ou bloco recolhido (contexto herdado, nota) que abre no lugar."""
+        self._start_block(kind)
+        if not text.strip() or kind in ("compacted", "thread"):
+            self.transcript.add_renderables("marker", marker_line(kind, label))
+            return
+        body = [self._guide_text(row) for row in text.rstrip().splitlines()]
+        self.transcript.add(
+            Cell("marker", [marker_line(kind, label)], expanded=[marker_line(kind, label, opened=True), *body])
+        )
 
     def expand_reasoning(self) -> None:
         if self.transcript.toggle_last("thinking") is None:

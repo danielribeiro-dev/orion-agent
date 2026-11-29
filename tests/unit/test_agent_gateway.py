@@ -39,16 +39,16 @@ class TestCapabilityFlags:
         for model_id in ANTHROPIC_TIER_MODELS.values():
             spec = REGISTRY.require(model_id)
             assert spec.supports_prompt_cache and spec.supports_tool_use
-        assert not REGISTRY.require("google/gemini-2.0-flash").supports_prompt_cache
+        assert not REGISTRY.require("google/gemini-2.5-flash").supports_prompt_cache
 
 
 class TestTierCandidates:
     def test_defaults_put_the_active_family_first_then_the_other(self) -> None:
         assert _router(native=True).tier_candidates(ComplexityTier.BALANCED) == [
             "claude-sonnet-5-5",
-            "google/gemini-2.0-flash",
+            "google/gemini-2.5-flash",
         ]
-        assert _router().tier_candidates(ComplexityTier.BALANCED)[0] == "google/gemini-2.0-flash"
+        assert _router().tier_candidates(ComplexityTier.BALANCED)[0] == "google/gemini-2.5-flash"
 
     def test_settings_override_with_ordered_list_and_warnings(self) -> None:
         router = _router()
@@ -58,7 +58,7 @@ class TestTierCandidates:
         assert router.tier_candidates(ComplexityTier.FAST) == ["qwen/qwen-2.5-72b-instruct"]
         assert any("ghost/model" in n for n in notes) and any("weird" in n for n in notes)
         router.set_tier_candidates({})
-        assert router.tier_candidates(ComplexityTier.FAST)[0] == "google/gemini-2.0-flash-lite"
+        assert router.tier_candidates(ComplexityTier.FAST)[0] == "google/gemini-2.5-flash-lite"
 
 
 class TestResolveForAgent:
@@ -68,9 +68,9 @@ class TestResolveForAgent:
         )
         assert spec.id == "claude-sonnet-5-5"
         fallback = _router(native=True).resolve_for_agent(
-            ComplexityTier.BALANCED, mutating=False, available=_only("google/gemini-2.0-flash")
+            ComplexityTier.BALANCED, mutating=False, available=_only("google/gemini-2.5-flash")
         )
-        assert fallback.id == "google/gemini-2.0-flash"
+        assert fallback.id == "google/gemini-2.5-flash"
 
     def test_mutating_agents_refuse_the_fast_tier(self) -> None:
         with pytest.raises(NoModelForTier, match="mutating"):
@@ -84,10 +84,10 @@ class TestResolveForAgent:
             )
         assert "unavailable" in str(exc.value)
         router = _router()
-        router.set_tier_candidates({"balanced": ["google/gemini-2.0-flash-lite"]})  # candidato de tier FAST
+        router.set_tier_candidates({"balanced": ["google/gemini-2.5-flash-lite"]})  # candidato de tier FAST
         with pytest.raises(NoModelForTier, match="tier too low"):
             router.resolve_for_agent(
-                ComplexityTier.BALANCED, mutating=True, available=_only("google/gemini-2.0-flash-lite")
+                ComplexityTier.BALANCED, mutating=True, available=_only("google/gemini-2.5-flash-lite")
             )
 
     def test_read_only_agents_may_fall_back_to_the_local_model(self) -> None:
@@ -135,7 +135,7 @@ class TestAgentGatewayResolve:
     def test_tier_resolves_to_a_priced_model(self, tmp_path: Path) -> None:
         gateway, _ = _gateway(tmp_path)
         model = gateway.resolve(tier="fast", mutating=False)
-        assert model.model_id == "google/gemini-2.0-flash-lite" and model.tier == "fast"
+        assert model.model_id == "google/gemini-2.5-flash-lite" and model.tier == "fast"
         assert model.cost_output_m > 0 and not model.is_local
 
     def test_profile_maps_to_a_tier_and_unknown_profile_fails(self, tmp_path: Path) -> None:
@@ -192,7 +192,7 @@ class TestAgentGatewayCalls:
     async def test_daily_budget_guard_blocks_the_call(self, tmp_path: Path) -> None:
         ledger_path = tmp_path / "metrics.db"
         ledger = CostLedger(db_path=ledger_path, registry=REGISTRY)
-        ledger.record_turn_cost("openrouter", "google/gemini-2.0-flash-lite", TokenUsage(prompt_tokens=10**7))
+        ledger.record_turn_cost("openrouter", "google/gemini-2.5-flash-lite", TokenUsage(prompt_tokens=10**7))
         guard = BudgetGuard(ledger=ledger, daily_budget_usd=0.01)
         gateway, _ = _gateway(tmp_path, ScriptedProvider([say("x")]), budget=guard)
         model = gateway.resolve(tier="fast", mutating=False)
@@ -203,7 +203,7 @@ class TestAgentGatewayCalls:
     async def test_failover_cost_uses_the_serving_model_tariff(self, tmp_path: Path) -> None:
         class Failover(ScriptedProvider):
             served = SimpleNamespace(
-                pricing_model="google/gemini-2.0-flash", provider=REGISTRY.require("google/gemini-2.0-flash").provider
+                pricing_model="google/gemini-2.5-flash", provider=REGISTRY.require("google/gemini-2.5-flash").provider
             )
 
         gateway, ledger = _gateway(tmp_path, Failover([say("x")]))
@@ -212,8 +212,8 @@ class TestAgentGatewayCalls:
         llm = gateway.make_llm(model, agent_id="a", origin="subagent", max_tokens=100,
                                on_usage=lambda m, u, c: used.append(m))
         await llm(system="s", messages=[], tools=[])
-        assert used[0].model_id == "google/gemini-2.0-flash"
-        assert ledger.list_records()[0].model == "google/gemini-2.0-flash"
+        assert used[0].model_id == "google/gemini-2.5-flash"
+        assert ledger.list_records()[0].model == "google/gemini-2.5-flash"
 
     async def test_anthropic_calls_split_the_system_into_cacheable_layers(self, tmp_path: Path) -> None:
         provider = ScriptedProvider([say("x")])

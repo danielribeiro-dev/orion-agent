@@ -28,7 +28,8 @@ from orion.skills.models import SkillBundle, SkillMetadata
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_GLOBAL_DIR = Path.home() / ".orion" / "skills"
+def _default_global_dir() -> Path:
+    return Path.home() / ".orion" / "skills"
 _BUILTIN_DIR = Path(__file__).resolve().parent.parent / "builtin" / "skills"
 _UNSET = object()
 
@@ -89,7 +90,7 @@ class SkillsLoader:
         self.workspace_dir = (
             workspace_dir / ".orion" / "skills" if workspace_dir else None
         )
-        self.global_dir = global_dir or _DEFAULT_GLOBAL_DIR
+        self.global_dir = global_dir or _default_global_dir()
         self.builtin_dir = _BUILTIN_DIR if builtin_dir is _UNSET else builtin_dir
 
     def discover(self) -> dict[str, SkillBundle]:

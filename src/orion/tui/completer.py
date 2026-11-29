@@ -108,6 +108,12 @@ OFFICIAL_SLASH_COMMANDS: list[SlashCommandInfo] = [
         category="cognitive",
     ),
     SlashCommandInfo(
+        "/mode",
+        "Mostrar ou trocar o modo (plan, ask, auto, full); persiste",
+        icon="❯",
+        category="cognitive",
+    ),
+    SlashCommandInfo(
         "/grill-me",
         "Entrevista investigativa para alinhar e refinar decisões",
         icon="❯",
@@ -159,13 +165,13 @@ OFFICIAL_SLASH_COMMANDS: list[SlashCommandInfo] = [
     ),
     SlashCommandInfo(
         "/branch",
-        "Criar novo workspace isolado em branch",
+        "Abrir thread filha desta conversa",
         icon="›",
         category="context",
     ),
     SlashCommandInfo(
         "/merge",
-        "Integrar alterações do branch ativo à Main Timeline",
+        "Fechar a thread filha com checkpoint e voltar à origem",
         icon="›",
         category="context",
     ),
@@ -177,6 +183,12 @@ OFFICIAL_SLASH_COMMANDS: list[SlashCommandInfo] = [
         category="operation",
     ),
     SlashCommandInfo(
+        "/trust",
+        "Confiança aprendida por classe: listar, aceitar oferta, revogar",
+        icon="❯",
+        category="operation",
+    ),
+    SlashCommandInfo(
         "/undo",
         "Reverter últimas alterações ou turno anterior",
         icon="❯",
@@ -184,7 +196,13 @@ OFFICIAL_SLASH_COMMANDS: list[SlashCommandInfo] = [
     ),
     SlashCommandInfo(
         "/resume",
-        "Listar ou retomar sessões anteriores deste workspace",
+        "Buscar e retomar sessões por nome ou data (hoje, ontem, nov)",
+        icon="❯",
+        category="operation",
+    ),
+    SlashCommandInfo(
+        "/rename",
+        "Dar título à sessão atual",
         icon="❯",
         category="operation",
     ),
@@ -203,6 +221,12 @@ OFFICIAL_SLASH_COMMANDS: list[SlashCommandInfo] = [
     SlashCommandInfo(
         "/tui",
         "Modo da tela: cheia (padrão) ou clássico",
+        icon="❯",
+        category="operation",
+    ),
+    SlashCommandInfo(
+        "/web",
+        "Web aberta: bloquear, desbloquear e listar domínios",
         icon="❯",
         category="operation",
     ),

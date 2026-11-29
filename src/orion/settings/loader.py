@@ -14,6 +14,7 @@ from orion.settings.io import read_json_object, write_private_json
 from orion.settings.models import (
     AgentsSettings,
     HookSpec,
+    ModelRoles,
     ModelsSettings,
     Permissions,
     Settings,
@@ -127,10 +128,22 @@ def merge(layers: list[Settings]) -> Settings:
                     if "prefer_free" in layer.models.model_fields_set
                     else result.models.prefer_free
                 ),
+                billing=(
+                    layer.models.billing if layer.models.billing is not None else result.models.billing
+                ),
+                roles=ModelRoles(
+                    memory=layer.models.roles.memory or result.models.roles.memory,
+                    classifier=layer.models.roles.classifier or result.models.roles.classifier,
+                    subagent={**result.models.roles.subagent, **layer.models.roles.subagent},
+                ),
                 profiles={**result.models.profiles, **layer.models.profiles},
             ),
             daemon=layer.daemon if "daemon" in layer.model_fields_set else result.daemon,
             ui=_merge_model(result.ui, layer.ui),
+            web=_merge_model(result.web, layer.web),
+            memory=_merge_model(result.memory, layer.memory),
+            quota=_merge_model(result.quota, layer.quota),
+            missions=_merge_model(result.missions, layer.missions),
         )
     return result
 

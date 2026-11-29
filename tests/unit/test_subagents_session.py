@@ -38,7 +38,7 @@ def build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-u
             provider_factory=lambda spec: provider,
             ask_pep=None,
         )
-        session.set_model("anthropic/claude-sonnet-4-5")
+        session.set_model("anthropic/claude-sonnet-4.5")
         return session
 
     return _build
@@ -116,7 +116,7 @@ async def test_default_provider_for_children_uses_isolated_breaker(build, monkey
 
     monkeypatch.setattr(session, "_default_provider", fake_default)
     monkeypatch.setattr(session, "_provider_factory", session._default_provider)
-    spec = session.registry.require("google/gemini-2.0-flash-lite")
+    spec = session.registry.require("google/gemini-2.5-flash-lite")
     session._agent_provider(spec)
     assert captured["breaker"] is session.agent_breaker and session.agent_breaker is not session.breaker
     assert captured["allow_downgrade"] is False and captured["on_event"] is None

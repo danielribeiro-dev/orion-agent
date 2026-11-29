@@ -83,7 +83,7 @@ class TestValidation:
             ("edit_file", {"path": "x"}, "target"),
             ("run_command", {"command": ["ls"]}, "command"),
             ("search_files", {"mode": "fuzzy"}, "mode"),
-            ("memorize", {"key": "k", "value": "v", "category": "NOPE"}, "category"),
+            ("memorize", {"key": "k", "value": "v", "category": "X", "scope": "galaxy"}, "scope"),
             ("recall", {}, "query"),
         ],
     )

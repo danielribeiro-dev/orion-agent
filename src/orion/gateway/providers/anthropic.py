@@ -277,7 +277,9 @@ class AnthropicProvider(BaseLLMProvider):
     async def stream(self, request: LLMRequest) -> AsyncIterator[LLMResponseChunk]:
         """SSE tipado. Retry/reconexão só antes do primeiro chunk entregue."""
         async for chunk in stream_with_retry(
-            lambda: self._stream_once(request), self._retry, "Anthropic"
+            lambda: self._stream_once(request),
+            RetryPolicy(max_attempts=1) if request.single_attempt else self._retry,
+            "Anthropic",
         ):
             yield chunk
 

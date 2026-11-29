@@ -15,6 +15,7 @@ from typing import Any
 
 from orion.runtime.provider import RuntimeResult
 from orion.runtime.tools.base import BaseTool
+from orion.runtime.tools.file_mode import apply_mode
 
 _MODES = ("replace", "insert", "delete")
 _TYPES = ("code", "markdown")
@@ -103,6 +104,7 @@ class NotebookEditTool(BaseTool):
         try:
             fd, tmp = tempfile.mkstemp(dir=file.parent, prefix=".orion_nb_")
             try:
+                apply_mode(fd, file)  # mkstemp cria 0600 (RR-12)
                 with os.fdopen(fd, "wb") as fh:
                     fh.write(payload)
                 os.replace(tmp, file)

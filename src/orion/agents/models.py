@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-Origin = Literal["user", "subagent", "loop", "cron", "daemon"]
+Origin = Literal["user", "subagent", "loop", "cron", "daemon", "mission", "telegram"]
 AgentStatus = Literal[
     "ok",
     "partial_budget",
