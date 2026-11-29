@@ -42,7 +42,7 @@ from orion.gateway.models import ComplexityTier
 def heavy_cb() -> CircuitBreaker:
     """Circuit breaker with a HEAVY frontier model (default config)."""
     return CircuitBreaker(
-        primary_model_id="anthropic/claude-sonnet-4-5",
+        primary_model_id="anthropic/claude-sonnet-4.5",
         primary_model_tier=ComplexityTier.HEAVY,
         config=CircuitBreakerConfig(
             failure_threshold=3,
@@ -55,7 +55,7 @@ def heavy_cb() -> CircuitBreaker:
 def lite_cb_intentional() -> CircuitBreaker:
     """Circuit breaker with a FAST model chosen intentionally by the user."""
     return CircuitBreaker(
-        primary_model_id="google/gemini-2.0-flash-lite",
+        primary_model_id="google/gemini-2.5-flash-lite",
         primary_model_tier=ComplexityTier.FAST,
         intentional_lite_mode=True,
     )
@@ -65,7 +65,7 @@ def lite_cb_intentional() -> CircuitBreaker:
 def heavy_cb_with_equi() -> CircuitBreaker:
     """Circuit breaker with HEAVY model + equi-tier alternatives."""
     return CircuitBreaker(
-        primary_model_id="anthropic/claude-sonnet-4-5",
+        primary_model_id="anthropic/claude-sonnet-4.5",
         primary_model_tier=ComplexityTier.HEAVY,
         equi_tier_models=["google/gemini-2.5-pro", "openai/gpt-4o"],
         config=CircuitBreakerConfig(failure_threshold=2),
@@ -211,7 +211,7 @@ class TestSafeHolding:
         """SAFE_HOLDING message must explain what failed."""
         self._exhaust_threshold(heavy_cb)
         snap = heavy_cb.snapshot()
-        assert "claude-sonnet-4-5" in snap.message_for_user
+        assert "claude-sonnet-4.5" in snap.message_for_user
         assert "SAFE HOLDING" in snap.message_for_user
 
     def test_reset_clears_safe_holding(self, heavy_cb):
@@ -246,7 +246,7 @@ class TestEquiTierFallback:
     def test_safe_holding_after_all_equi_exhausted(self):
         """After all equi-tier alternatives exhausted, enters SAFE_HOLDING."""
         cb = CircuitBreaker(
-            primary_model_id="anthropic/claude-sonnet-4-5",
+            primary_model_id="anthropic/claude-sonnet-4.5",
             primary_model_tier=ComplexityTier.HEAVY,
             equi_tier_models=["google/gemini-2.5-pro"],
             config=CircuitBreakerConfig(failure_threshold=2),
@@ -314,7 +314,7 @@ class TestCircuitTransitions:
     def test_half_open_after_recovery_timeout(self):
         """After OPEN + recovery timeout, check_and_maybe_half_open → HALF_OPEN."""
         cb = CircuitBreaker(
-            primary_model_id="anthropic/claude-sonnet-4-5",
+            primary_model_id="anthropic/claude-sonnet-4.5",
             primary_model_tier=ComplexityTier.HEAVY,
             config=CircuitBreakerConfig(
                 failure_threshold=1,
@@ -333,7 +333,7 @@ class TestCircuitTransitions:
     def test_half_open_closes_after_successes(self):
         """HALF_OPEN → CLOSED after enough successful calls."""
         cb = CircuitBreaker(
-            primary_model_id="anthropic/claude-sonnet-4-5",
+            primary_model_id="anthropic/claude-sonnet-4.5",
             primary_model_tier=ComplexityTier.HEAVY,
             config=CircuitBreakerConfig(
                 failure_threshold=1,
@@ -367,7 +367,7 @@ class TestLocalFallback:
     def test_local_fallback_requires_explicit_optin(self):
         """Local fallback never auto-activates — requires explicit True."""
         cb = CircuitBreaker(
-            primary_model_id="anthropic/claude-sonnet-4-5",
+            primary_model_id="anthropic/claude-sonnet-4.5",
             primary_model_tier=ComplexityTier.HEAVY,
             config=CircuitBreakerConfig(
                 failure_threshold=1,
@@ -389,7 +389,7 @@ class TestStateChangeCallback:
         """on_state_change is called when state transitions."""
         callback = MagicMock()
         cb = CircuitBreaker(
-            primary_model_id="anthropic/claude-sonnet-4-5",
+            primary_model_id="anthropic/claude-sonnet-4.5",
             primary_model_tier=ComplexityTier.HEAVY,
             config=CircuitBreakerConfig(failure_threshold=1),
             on_state_change=callback,
@@ -413,7 +413,7 @@ class TestStateChangeCallback:
             raise RuntimeError("callback error")
 
         cb = CircuitBreaker(
-            primary_model_id="anthropic/claude-sonnet-4-5",
+            primary_model_id="anthropic/claude-sonnet-4.5",
             primary_model_tier=ComplexityTier.HEAVY,
             config=CircuitBreakerConfig(failure_threshold=1),
             on_state_change=bad_callback,
@@ -448,7 +448,7 @@ class TestSnapshot:
         assert snap.state == CircuitState.SAFE_HOLDING
         assert snap.safe_holding_active is True
         assert snap.last_failure_reason == FailureReason.RATE_LIMIT
-        assert snap.failed_model == "anthropic/claude-sonnet-4-5"
+        assert snap.failed_model == "anthropic/claude-sonnet-4.5"
 
 
 # ---------------------------------------------------------------------------
@@ -505,7 +505,7 @@ class TestExecuteWithRetry:
     async def test_raises_circuit_open_when_open(self):
         """Raises CircuitOpenError when circuit is already OPEN."""
         cb = CircuitBreaker(
-            primary_model_id="anthropic/claude-sonnet-4-5",
+            primary_model_id="anthropic/claude-sonnet-4.5",
             primary_model_tier=ComplexityTier.HEAVY,
             config=CircuitBreakerConfig(
                 failure_threshold=1,
@@ -535,7 +535,7 @@ class TestExecuteWithRetry:
             return "ok"
 
         cb = CircuitBreaker(
-            primary_model_id="anthropic/claude-sonnet-4-5",
+            primary_model_id="anthropic/claude-sonnet-4.5",
             primary_model_tier=ComplexityTier.HEAVY,
             config=CircuitBreakerConfig(
                 failure_threshold=5,  # won't open during test

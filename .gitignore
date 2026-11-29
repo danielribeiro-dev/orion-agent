@@ -76,3 +76,16 @@ local_cache/
 
 # Serena MCP project cache (created in the workspace on first use)
 .serena/
+
+# Material interno de desenvolvimento: fica só na máquina, não é publicado
+.claude/
+.claudex/
+CLAUDE.md
+ORION.md
+docs/planning/
+docs/launch/
+docs/research/
+docs/specs/
+scripts/dogfood/
+scripts/ab_mcp_llm.py
+scripts/bench_mcp_tokens.py

@@ -310,7 +310,7 @@ class CircuitBreaker:
       - O modelo HEAVY falhou e o sistema está em modo de emergência
 
     Exemplo de uso:
-        >>> cb = CircuitBreaker(primary_model_id="anthropic/claude-sonnet-4-5",
+        >>> cb = CircuitBreaker(primary_model_id="anthropic/claude-sonnet-4.5",
         ...                     primary_model_tier=ComplexityTier.HEAVY)
         >>> cb.record_failure(FailureReason.RATE_LIMIT)
         >>> snapshot = cb.snapshot()
@@ -332,7 +332,7 @@ class CircuitBreaker:
         """Inicializa o Circuit Breaker.
 
         Args:
-            primary_model_id: ID canônico do modelo primário (ex: 'anthropic/claude-sonnet-4-5').
+            primary_model_id: ID canônico do modelo primário (ex: 'anthropic/claude-sonnet-4.5').
             primary_model_tier: Tier de complexidade do modelo primário.
             config: Parâmetros de configuração. Usa padrão se None.
             equi_tier_models: Lista de modelos de mesma potência a tentar antes

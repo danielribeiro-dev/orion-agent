@@ -17,6 +17,7 @@ from typing import Any
 from orion.runtime.provider import RuntimeResult
 from orion.runtime.tools.base import BaseTool
 from orion.runtime.tools.search_files import _is_ignored
+from orion.runtime.tools.walk import PRUNED_NAMES, Walk, cap_note, home_root
 
 DEFAULT_HEAD_LIMIT = 250
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -34,7 +35,7 @@ class GrepTool(BaseTool):
         "type": "object",
         "properties": {
             "pattern": {"type": "string", "description": "Regular expression."},
-            "path": {"type": "string", "description": "File or directory (default: current)."},
+            "path": {"type": "string", "description": "File or directory (default: the Senhor's HOME)."},
             "glob": {"type": "string", "description": "File name filter, e.g. '*.py'."},
             "output_mode": {"type": "string", "enum": list(_MODES)},
             "case_insensitive": {"type": "boolean"},
@@ -46,11 +47,12 @@ class GrepTool(BaseTool):
         "required": ["pattern"],
     }
     read_only = True
+    offload = True
 
     async def run(
         self,
         pattern: str,
-        path: str = ".",
+        path: str | None = None,
         glob: str | None = None,
         output_mode: str = "files_with_matches",
         case_insensitive: bool = False,
@@ -66,30 +68,33 @@ class GrepTool(BaseTool):
             rx = re.compile(pattern, re.IGNORECASE if case_insensitive else 0)
         except re.error as exc:
             return RuntimeResult.fail(f"grep: invalid regex: {exc}")
-        root = Path(path).expanduser()
+        root, from_home = home_root(path)
         if not root.exists():
             return RuntimeResult.fail(f"grep: path not found: '{path}'")
         before, after = before or context, after or context
 
         lines: list[str] | None = None
         engine = "python"
+        note = ""
         binary = shutil.which("rg")
         if binary:
             lines = await self._ripgrep(
-                binary, pattern, root, glob, output_mode, case_insensitive, before, after
+                binary, pattern, root, glob, output_mode, case_insensitive, before, after, from_home
             )
             engine = "ripgrep"
         if lines is None:
-            lines = self._python(rx, root, glob, output_mode, before, after)
+            walk = Walk(root) if from_home else None
+            lines = self._python(rx, root, glob, output_mode, before, after, walk)
             engine = "python"
+            note = cap_note(walk) if walk is not None else ""
 
         if not lines:
-            return RuntimeResult.ok("(no matches)", count=0, engine=engine, truncated=False)
+            return RuntimeResult.ok("(no matches)" + note, count=0, engine=engine, truncated=bool(note))
         truncated = len(lines) > head_limit
         text = "\n".join(lines[:head_limit])
         if truncated:
             text += f"\n[{len(lines) - head_limit} more lines omitted; narrow the pattern or path]"
-        return RuntimeResult.ok(text, count=len(lines), engine=engine, truncated=truncated)
+        return RuntimeResult.ok(text + note, count=len(lines), engine=engine, truncated=truncated or bool(note))
 
     # ── ripgrep ─────────────────────────────────────────────────────────
     @staticmethod
@@ -102,8 +107,14 @@ class GrepTool(BaseTool):
         icase: bool,
         before: int,
         after: int,
+        from_home: bool = False,
     ) -> list[str] | None:
         cmd = [binary, "--no-heading", "--with-filename", "--color", "never", "--max-columns", "500"]
+        if from_home:
+            # ADR-054: a partir do HOME, poda ruído (rg já pula ocultos e respeita .gitignore).
+            for name in sorted(PRUNED_NAMES):
+                cmd += ["--glob", f"!**/{name}/**"]
+            cmd += ["--max-filesize", "2M"]
         cmd += {"files_with_matches": ["-l"], "count": ["-c"], "content": ["-n"]}[mode]
         if icase:
             cmd.append("-i")
@@ -128,9 +139,11 @@ class GrepTool(BaseTool):
 
     # ── fallback Python ─────────────────────────────────────────────────
     @staticmethod
-    def _files(root: Path, glob: str | None) -> list[Path]:
+    def _files(root: Path, glob: str | None, walk: Walk | None = None) -> list[Path]:
         if root.is_file():
             return [root]
+        if walk is not None:
+            return [f for f in walk if not glob or fnmatch.fnmatch(f.name, glob)]
         found: list[Path] = []
         for candidate in sorted(root.rglob("*")):
             rel = candidate.relative_to(root)
@@ -141,10 +154,17 @@ class GrepTool(BaseTool):
         return found
 
     def _python(
-        self, rx: re.Pattern[str], root: Path, glob: str | None, mode: str, before: int, after: int
+        self,
+        rx: re.Pattern[str],
+        root: Path,
+        glob: str | None,
+        mode: str,
+        before: int,
+        after: int,
+        walk: Walk | None = None,
     ) -> list[str]:
         out: list[str] = []
-        for file in self._files(root, glob):
+        for file in self._files(root, glob, walk):
             try:
                 if file.stat().st_size > MAX_FILE_BYTES:
                     continue

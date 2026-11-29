@@ -59,6 +59,8 @@ class Schedule(BaseModel):
     workspace: str
     enabled: bool = True
     budget_usd: float = Field(default=0.10, gt=0, le=5.0)
+    #: Missão durável disparada por este agendamento (ADR-055, ``~/.orion/missions.db``).
+    mission_id: str | None = None
     created_by: str = "user"
     created_at: datetime = Field(default_factory=_now)
     next_run_at: datetime | None = None

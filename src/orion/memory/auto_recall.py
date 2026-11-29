@@ -15,7 +15,9 @@ import asyncio
 import contextlib
 import logging
 import re
+import unicodedata
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +86,51 @@ class _SafeTimeline:
         return await self._inner.search_lexical(safe, limit=limit) if safe else []
 
 
+# ── Correções do Senhor (RR-06) ─────────────────────────────────────────────
+
+#: Trechos anteriores a um desfazer não voltam ao auto-recall por 30 dias.
+UNDONE_DAYS = 30
+Undone = list[tuple[re.Pattern[str], datetime]]
+
+
+def _fold_text(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def _aware(moment: datetime) -> datetime:
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def undone_patterns(facts: FactsStore | None, *, days: int = UNDONE_DAYS) -> Undone:
+    """Valores que o Senhor desfez (palavra inteira, sem acento nem caixa) e quando."""
+    if facts is None:
+        return []
+    since = (datetime.now(UTC) - timedelta(days=days)).isoformat()
+    try:
+        corrections = facts.corrections(since)
+    except Exception as exc:  # noqa: BLE001 - memória nunca derruba o recall
+        logger.info("AutoRecall: correções indisponíveis (%s).", exc)
+        return []
+    out: Undone = []
+    for fact in corrections:
+        value = " ".join(_fold_text(fact.value).split())
+        if len(value) < 3:
+            continue  # "ok", "s": casaria com tudo
+        pattern = re.compile(r"(?<!\w)" + re.escape(value) + r"(?!\w)")
+        out.append((pattern, _aware(fact.updated_at)))
+    return out
+
+
+def is_superseded(text: str, when: datetime | None, undone: Undone) -> bool:
+    """O trecho cita um valor desfeito e é anterior ao desfazer (ou sem data)."""
+    if not undone:
+        return False
+    folded = " ".join(_fold_text(text).split())
+    moment = _aware(when) if when is not None else None
+    return any(pattern.search(folded) and (moment is None or moment <= at) for pattern, at in undone)
+
+
 class AutoRecall:
     """Recall por turno e indexação pós-turno."""
 
@@ -107,6 +154,12 @@ class AutoRecall:
         self._semantic = True
         self._notice: str | None = None
         self._notice_given = False
+        self.last_refs: list[str] = []
+        """Ids do que o último recall trouxe (o transcript guarda só isto, M-07)."""
+        self.project: str | None = None
+        #: Org do workspace de negócio (ADR-060).
+        self.org: str | None = None
+        """Escopo ``project`` dos fatos (os de outros projetos ficam de fora)."""
 
     @property
     def enabled(self) -> bool:
@@ -136,43 +189,39 @@ class AutoRecall:
 
     # ── Recall ──
 
-    async def recall(self, query: str, session_id: str = "") -> str:
-        """Bloco de memória relevante (<= orçamento) ou ``""``."""
+    async def recall(self, query: str, session_id: str = "", exclude: frozenset[int] = frozenset()) -> str:
+        """Bloco de memória relevante (<= orçamento) ou ``""``; *exclude*: fatos já no core."""
+        self.last_refs = []
         if not self._enabled or not query.strip():
             return ""
         try:
-            return await asyncio.wait_for(self._recall(query, session_id), self._timeout)
+            return await asyncio.wait_for(self._recall(query, session_id, exclude), self._timeout)
         except Exception as exc:  # noqa: BLE001 - memória nunca derruba o turno
             logger.warning("AutoRecall: recall indisponível (%s).", exc)
             return ""
 
-    def _fact_lines(self, query: str, budget: int) -> list[str]:
+    def _fact_lines(self, query: str, budget: int, exclude: frozenset[int] = frozenset()) -> list[str]:
+        """Fatos vigentes por FTS5 (ADR-050 §6), fora os que já estão no core."""
         if self._facts is None:
             return []
-        words = {w for w in _WORD.findall(query.lower())}
-        scored: list[tuple[int, int, Any]] = []
-        for fact in self._facts.search(limit=10_000):
-            if fact.status == FactStatus.DEPRECATED:
-                continue
-            haystack = f"{fact.key} {fact.value}".lower()
-            hits = sum(1 for w in words if w in haystack)
-            if hits:
-                scored.append((hits, 1 if fact.status == FactStatus.CONFIRMED else 0, fact))
-        scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        scope_refs = tuple(r for r in (self.project, self.org) if r)
         lines: list[str] = []
         used = 0
-        for _, _, fact in scored:
+        for fact in self._facts.search_text(query, limit=20, scope_refs=scope_refs):
+            if fact.status == FactStatus.DEPRECATED or (fact.id is not None and fact.id in exclude):
+                continue
             line = f"- [fato {fact.status.value}] {fact.key} = {fact.value}"[:_SNIPPET_CHARS]
             cost = _tokens(line)
             if used + cost > budget:
                 break
             lines.append(line)
             used += cost
+            self.last_refs.append(f"fact:{fact.id}")
         return lines
 
-    async def _recall(self, query: str, session_id: str) -> str:
+    async def _recall(self, query: str, session_id: str, exclude: frozenset[int] = frozenset()) -> str:
         fact_budget = int(self._budget * _FACTS_SHARE)
-        fact_lines = self._fact_lines(query, fact_budget)
+        fact_lines = self._fact_lines(query, fact_budget, exclude)
         remaining = self._budget - sum(_tokens(line) for line in fact_lines)
 
         episodes: list[str] = []
@@ -222,18 +271,20 @@ class AutoRecall:
 
     async def _episodes(self, query: str, session_id: str, budget: int) -> list[str]:
         result = await self.retrieve(query, limit=10, token_budget=budget)
+        undone = undone_patterns(self._facts)
         lines: list[str] = []
         used = 0
         for record in result.records:
+            when: datetime | None
             if isinstance(record, TimelineRecord):
                 if record.session_id == session_id or record.event_type == "day_marker":
                     continue
-                text, tag = record.content, "histórico"
+                text, tag, ref, when = record.content, "histórico", f"timeline:{record.id}", record.timestamp
             else:
                 if session_id and record.metadata.get("session_id") == session_id:
                     continue
-                text, tag = record.text, "episódio"
-            if _is_noise(text, query):
+                text, tag, ref, when = record.text, "episódio", f"vector:{record.id}", record.created_at
+            if _is_noise(text, query) or is_superseded(text, when, undone):
                 continue
             line = f"- [{tag}] " + " ".join(text.split())[:_SNIPPET_CHARS]
             cost = _tokens(line)
@@ -241,6 +292,7 @@ class AutoRecall:
                 break
             lines.append(line)
             used += cost
+            self.last_refs.append(ref)
         return lines
 
     # ── Indexação ──

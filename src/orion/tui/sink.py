@@ -158,6 +158,12 @@ class IpcSink:
     def __init__(self, publish: Publish, *, show_thinking: bool = False) -> None:
         self._publish = publish
         self.show_thinking = show_thinking
+        self.on_record: Callable[[str, dict[str, Any]], None] | None = None
+        """Grava avisos no transcript da sessão (o histórico visível da daily, CA-26)."""
+
+    def _record(self, method: str, **args: Any) -> None:
+        if self.on_record is not None:
+            self.on_record(method, args)
 
     def _emit(self, method: str, **args: Any) -> None:
         self._publish({"kind": SINK_EVENT, "method": method, "args": args})
@@ -199,12 +205,15 @@ class IpcSink:
 
     def agent_line(self, text: str, *, style: str = "text_dim") -> None:
         self._emit("agent_line", text=text, style=style)
+        self._record("agent_line", text=text, style=style)
 
     def warn(self, message: str) -> None:
         self._emit("warn", message=message)
+        self._record("warn", message=message)
 
     def error(self, message: str) -> None:
         self._emit("error", message=message)
+        self._record("error", message=message)
 
     def pause(self) -> None:
         return None  # pausa é estado do terminal do cliente

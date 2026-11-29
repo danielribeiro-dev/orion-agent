@@ -19,10 +19,16 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 import os
+import shlex
+import time
+from collections.abc import Callable
 from typing import Any
 
+from orion.governance.askpass import AskpassBroker, AskpassReport, rewrite_sudo, uses_sudo
+from orion.governance.self_protection import interactive_orion
 from orion.runtime.provider import RuntimeResult
 from orion.runtime.tools.base import BaseTool
 from orion.runtime.tools.shells import ShellManager
@@ -38,8 +44,9 @@ class RunCommandTool(BaseTool):
 
     name = "run_command"
     description = (
-        "Run a shell command and return stdout/stderr and the exit code. "
-        "Requires user approval. Prefer dedicated tools for reading and editing files."
+        "Run a shell command and return stdout/stderr and the exit code. The PEP decides by "
+        "risk band (reversible actions in the Senhor's space run without asking). Prefer dedicated "
+        "tools for reading and editing files, and launch_app/open_url for anything with a window."
     )
     input_schema = {
         "type": "object",
@@ -56,8 +63,13 @@ class RunCommandTool(BaseTool):
         "required": ["command"],
     }
 
-    def __init__(self, shells: ShellManager | None = None) -> None:
+    def __init__(self, shells: ShellManager | None = None, askpass: AskpassBroker | None = None) -> None:
         self._shells = shells
+        self._askpass = askpass
+
+    def set_askpass(self, broker: AskpassBroker | None) -> None:
+        """Liga o askpass do ORION (ADR-048): ``sudo`` vira ``sudo -A`` e pede a senha à sessão."""
+        self._askpass = broker
 
     async def run(
         self,
@@ -75,6 +87,20 @@ class RunCommandTool(BaseTool):
         """
         if not command or not command.strip():
             return RuntimeResult.fail("run_command: 'command' parameter is required and must be non-empty.")
+        gui = gui_program(command)
+        if gui is not None and not run_in_background:
+            # ADR-054: app gráfico em foreground morria aos 30 s (rodada real de 20/11).
+            return RuntimeResult.fail(
+                f"run_command: '{gui}' opens a window and would be killed by the timeout. "
+                f"Use launch_app(name='{gui}', args=[...]) instead (or open_url for links/files)."
+            )
+        if interactive_orion(command):
+            # RR-10: a TUI do ORION dentro de uma tool fica presa até o timeout (rodada de 20/11).
+            return RuntimeResult.fail(
+                "run_command: 'orion' opens the interactive TUI and cannot run inside a tool. "
+                "Ask the user to open it in a terminal; non-interactive forms work "
+                "(orion --version, orion daemon status, orion update --check)."
+            )
 
         if run_in_background:
             if self._shells is None:
@@ -90,6 +116,23 @@ class RunCommandTool(BaseTool):
                 background=True,
             )
 
+        if self._askpass is not None and uses_sudo(command):
+            async with self._askpass.session(command) as (askpass_env, report):
+                result = await self._run_foreground(
+                    rewrite_sudo(command), timeout, cwd, {**(env or {}), **askpass_env}, paused=report.paused
+                )
+            return _with_askpass_report(result, report)
+        return await self._run_foreground(command, timeout, cwd, env)
+
+    async def _run_foreground(
+        self,
+        command: str,
+        timeout: float,
+        cwd: str | None,
+        env: dict[str, str] | None,
+        *,
+        paused: Callable[[], float] | None = None,
+    ) -> RuntimeResult:
         merged_env: dict[str, str] | None = None
         if env:
             merged_env = {**os.environ, **env}
@@ -109,7 +152,7 @@ class RunCommandTool(BaseTool):
             )
 
             try:
-                raw, _stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+                raw, _stderr = await _communicate(proc, timeout, paused)
             except TimeoutError:
                 timed_out = True
                 _kill_process_group(proc)
@@ -147,6 +190,76 @@ class RunCommandTool(BaseTool):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+#: Programas que abrem janela e não terminam: vão por ``launch_app`` (ADR-054).
+GUI_PROGRAMS = frozenset(
+    {
+        "code", "codium", "nautilus", "firefox", "brave", "brave-browser", "google-chrome",
+        "chromium", "chromium-browser", "gedit", "gnome-text-editor", "gnome-calculator",
+        "gnome-terminal", "ptyxis", "kgx", "evince", "eog", "loupe", "totem", "vlc", "libreoffice",
+        "gimp", "inkscape", "thunderbird", "obsidian", "spotify", "discord", "slack", "telegram-desktop",
+        "nemo", "dolphin", "kate", "gnome-system-monitor", "gnome-control-center", "gnome-disks",
+    }
+)
+
+
+def gui_program(command: str) -> str | None:
+    """Programa gráfico conhecido chamado como comando simples (sem ``&``, pipe ou ``--help``)."""
+    text = command.strip()
+    if not text or any(op in text for op in ("|", ";", "&&", "||")) or text.endswith("&"):
+        return None
+    try:
+        argv = shlex.split(text)
+    except ValueError:
+        return None
+    while argv and ("=" in argv[0] and not argv[0].startswith("-")):
+        argv.pop(0)
+    if not argv:
+        return None
+    program = os.path.basename(argv[0])
+    if program not in GUI_PROGRAMS:
+        return None
+    if any(a in ("--help", "-h", "--version", "-v", "--list-extensions", "--status") for a in argv[1:]):
+        return None
+    return program
+
+
+
+async def _communicate(
+    proc: asyncio.subprocess.Process, timeout: float, paused: Callable[[], float] | None
+) -> tuple[bytes, bytes]:
+    """``communicate`` com timeout que não conta a espera pelo Senhor (pedido de senha, RR-11)."""
+    if paused is None:
+        return await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    task = asyncio.ensure_future(proc.communicate())
+    started = time.monotonic()
+    while True:
+        remaining = timeout - (time.monotonic() - started - paused())
+        if remaining <= 0:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+            raise TimeoutError
+        done, _ = await asyncio.wait({task}, timeout=min(remaining, 1.0))
+        if done:
+            return task.result()
+
+
+def _with_askpass_report(result: RuntimeResult, report: AskpassReport) -> RuntimeResult:
+    """Anexa o que o askpass fez (sem segredo) e explica falhas típicas ao modelo."""
+    metadata = {**result.metadata, "askpass": report.summary()}
+    notes: list[str] = []
+    if "cancelled" in report.sources:
+        notes.append("o Senhor cancelou o pedido de senha do sudo")
+    if report.keyring_rejected:
+        notes.append(
+            "a senha guardada no chaveiro não confere mais; o Senhor pode atualizá-la com "
+            "`orion setup sudo`"
+        )
+    error = result.error
+    if notes and not result.success:
+        error = f"{error or 'run_command failed.'} ({'; '.join(notes)})"
+    return dataclasses.replace(result, metadata=metadata, error=error)
 
 
 def _kill_process_group(proc: asyncio.subprocess.Process) -> None:

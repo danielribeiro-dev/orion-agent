@@ -252,9 +252,10 @@ class OpenRouterProvider(BaseLLMProvider):
 
     # ── complete() ────────────────────────────────────────────────────────────
 
-    def _retry_policy(self) -> RetryPolicy:
+    def _retry_policy(self, request: LLMRequest | None = None) -> RetryPolicy:
+        attempts = 1 if request is not None and request.single_attempt else _MAX_RETRIES
         return RetryPolicy(
-            max_attempts=_MAX_RETRIES, base_delay_s=_BACKOFF_BASE_S, max_delay_s=_BACKOFF_MAX_S
+            max_attempts=attempts, base_delay_s=_BACKOFF_BASE_S, max_delay_s=_BACKOFF_MAX_S
         )
 
     async def complete(self, request: LLMRequest) -> LLMResponse:
@@ -263,7 +264,7 @@ class OpenRouterProvider(BaseLLMProvider):
         Retry com backoff exponencial para 429, 5xx e timeout (``base.retry_call``).
         """
         return await retry_call(
-            lambda: self._complete_once(request), self._retry_policy(), "OpenRouter"
+            lambda: self._complete_once(request), self._retry_policy(request), "OpenRouter"
         )
 
     async def _complete_once(self, request: LLMRequest) -> LLMResponse:
@@ -317,7 +318,7 @@ class OpenRouterProvider(BaseLLMProvider):
     async def stream(self, request: LLMRequest) -> AsyncIterator[LLMResponseChunk]:
         """Streaming com retry/reconexão antes do primeiro chunk (``base.stream_with_retry``)."""
         async for chunk in stream_with_retry(
-            lambda: self._stream_once(request), self._retry_policy(), "OpenRouter"
+            lambda: self._stream_once(request), self._retry_policy(request), "OpenRouter"
         ):
             yield chunk
 

@@ -57,6 +57,9 @@ class AgentsSettings(BaseModel):
     aggregate_budget_usd: float | None = Field(default=None, gt=0)
     default_timeout_s: int | None = Field(default=None, ge=10, le=7200)
     allow_pinned_model: bool | None = None
+    #: Teto de chamadas ao modelo do agente principal por origem (ADR-054), ex.:
+    #: ``{"user": 40, "cron": 60, "mission": 150}``.
+    max_turns: dict[str, int] | None = None
 
     def is_set(self) -> bool:
         return any(v is not None for v in self.model_dump().values())
@@ -96,21 +99,44 @@ class ModelProfile(BaseModel):
     tier: str = "balanced"
 
 
+class ModelRoles(BaseModel):
+    """Cadeias por função (ADR-053); vazio usa o padrão do ``billing``."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    memory: list[str] = Field(default_factory=list)
+    classifier: list[str] = Field(default_factory=list)
+    subagent: dict[str, list[str]] = Field(default_factory=dict)
+
+    def is_set(self) -> bool:
+        return bool(self.memory or self.classifier or self.subagent)
+
+
 class ModelsSettings(BaseModel):
     """``tiers``: lista ordenada de candidatos por tier (``fast|balanced|heavy``).
 
-    ``prefer_free``: modelos ``:free`` do catálogo passam à frente dos pagos em cada tier
-    (roteamento automático e subagents). Tools mutantes continuam exigindo tier >= balanced.
+    ``billing`` (ADR-053): ``free`` faz o Mordomo, o classificador e os subagents usarem só modelos
+    ``:free`` ou locais; ``paid`` usa a cadeia paga com a free de reserva. Sem ``billing``,
+    ``prefer_free: true`` vale como ``free`` (alias da v0.5.0).
+    ``roles``: cadeias por função que sobrescrevem o padrão do ``billing``.
     """
 
     model_config = ConfigDict(extra="ignore")
 
     tiers: dict[str, list[str]] = Field(default_factory=dict)
     prefer_free: bool = False
+    billing: Literal["free", "paid"] | None = None
+    roles: ModelRoles = Field(default_factory=ModelRoles)
     profiles: dict[str, ModelProfile] = Field(default_factory=dict)
 
+    @property
+    def effective_billing(self) -> Literal["free", "paid"]:
+        if self.billing is not None:
+            return self.billing
+        return "free" if self.prefer_free else "paid"
+
     def is_set(self) -> bool:
-        return bool(self.tiers or self.profiles or self.prefer_free)
+        return bool(self.tiers or self.profiles or self.prefer_free or self.billing or self.roles.is_set())
 
 
 class NotifySettings(BaseModel):
@@ -123,6 +149,10 @@ class NotifySettings(BaseModel):
     telegram_chat_id: int | None = None
     #: Validade de uma aprovação remota; expirada vale como negada.
     approval_ttl_s: int = Field(default=600, ge=30, le=86_400)
+    #: Texto do ``telegram_chat_id`` vira prompt (ADR-057). Desligar mantém só saída e botões.
+    telegram_inbound: bool = True
+    #: Aprovação de PRESENÇA pelo Telegram (ADR-057). NUCLEAR nunca, com qualquer valor.
+    telegram_allow_presence: bool = False
 
 
 class PressureSettings(BaseModel):
@@ -155,7 +185,7 @@ class DaemonSettings(BaseModel):
     stabilize_max_wait_s: float = Field(default=300.0, ge=0.0, le=3600.0)
     #: Teto diário em USD por origem (``cron``, ``daemon``, ``loop``). Nunca "sem limite".
     origin_budget_usd: dict[str, float] = Field(
-        default_factory=lambda: {"cron": 0.50, "daemon": 0.25, "loop": 1.00}
+        default_factory=lambda: {"cron": 0.50, "daemon": 0.25, "loop": 1.00, "classifier": 0.20}
     )
     max_concurrent_jobs: int = Field(default=2, ge=1, le=8)
 
@@ -167,6 +197,69 @@ class UiSettings(BaseModel):
 
     show_thinking: bool = False
     panel: bool = False
+
+
+class WebSettings(BaseModel):
+    """Web aberta (ADR-049): ordem da cadeia de busca e instância SearXNG opcional."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    searxng_url: str | None = None
+    search_order: list[str] = Field(default_factory=lambda: ["brave", "ddgs", "searxng", "duckduckgo"])
+    brave_monthly_cap: int = Field(default=900, ge=0, le=100_000)
+    """Buscas pagas por mês na Brave (US$ 5 de crédito ~ 1000; ADR-054). Acima, cai no ``ddgs``."""
+
+    def is_set(self) -> bool:
+        return bool(self.model_fields_set)
+
+
+class QuotaSettings(BaseModel):
+    """Cota de requisições do OpenRouter free (ADR-056)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    reserves: dict[str, int] = Field(
+        default_factory=lambda: {"interactive": 300, "mission": 600, "background": 100}
+    )
+    per_minute: int = Field(default=20, ge=1, le=1000)
+    fallback_limit: int = Field(default=1000, ge=1, le=1_000_000)
+    """Teto diário usado enquanto o ``/api/v1/key`` não foi lido (a missão não liga sem a leitura)."""
+    places_daily_cap: int = Field(default=0, ge=0, le=100_000)
+    """Requisições/dia ao Google Places (0 = desligado; Sprint 4A)."""
+
+    def is_set(self) -> bool:
+        return bool(self.model_fields_set)
+
+
+class MissionsSettings(BaseModel):
+    """Missões duráveis (ADR-055)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    allow_low_quota: bool = False
+    """Liga a missão mesmo com teto diário lido < 1000 (ou não lido)."""
+    min_daily_limit: int = Field(default=1000, ge=1)
+
+    def is_set(self) -> bool:
+        return bool(self.model_fields_set)
+
+
+class MemorySettings(BaseModel):
+    """Memória e sessões (ADR-051): hora local em que a daily vira."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    day_starts_at: str = Field(default="04:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    salience_threshold: float = Field(default=1.0, ge=0.1, le=10.0)
+    """Saliência acumulada que dispara o Mordomo da Memória (ADR-050)."""
+    steward: bool = True
+    """Mordomo em segundo plano; ``false`` desliga a escrita automática de fatos."""
+    steward_model: str | None = None
+    """Modelo do Mordomo (classe Haiku/Flash); vazio usa o tier BALANCED barato do router."""
+    steward_budget_usd: float = Field(default=0.10, ge=0.0, le=5.0)
+    """Teto diário do Mordomo (``origin=memory`` no ``BudgetGuard``)."""
+    thread_resume_hours: float = Field(default=6.0, ge=0.0, le=168.0)
+    """TUI num repo retoma a thread do workspace com atividade nessa janela (0 desliga, RR-08)."""
 
 
 class Settings(BaseModel):
@@ -186,6 +279,10 @@ class Settings(BaseModel):
     models: ModelsSettings = Field(default_factory=ModelsSettings)
     daemon: DaemonSettings = Field(default_factory=DaemonSettings)
     ui: UiSettings = Field(default_factory=UiSettings)
+    web: WebSettings = Field(default_factory=WebSettings)
+    memory: MemorySettings = Field(default_factory=MemorySettings)
+    quota: QuotaSettings = Field(default_factory=QuotaSettings)
+    missions: MissionsSettings = Field(default_factory=MissionsSettings)
 
     def has_risky_content(self) -> bool:
         """Verdadeiro se a camada traz algo que executa código ou afrouxa o PEP."""
@@ -198,6 +295,9 @@ class Settings(BaseModel):
             or self.daily_budget_usd is not None
             or self.agents.is_set()
             or self.models.is_set()
+            or self.web.is_set()
+            or self.quota.is_set()
+            or self.missions.is_set()
         )
 
     def restricted(self) -> Settings:

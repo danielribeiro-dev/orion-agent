@@ -33,6 +33,7 @@ from typing import Any
 
 from orion.runtime.provider import RuntimeResult
 from orion.runtime.tools.base import BaseTool
+from orion.runtime.tools.file_mode import apply_mode
 
 
 class EditFileTool(BaseTool):
@@ -117,6 +118,7 @@ class EditFileTool(BaseTool):
             dir_path = file_path.parent
             fd, tmp_path = tempfile.mkstemp(dir=dir_path, prefix=".orion_edit_")
             try:
+                apply_mode(fd, file_path)  # preserva o modo (um script segue executável, RR-12)
                 with os.fdopen(fd, "wb") as fh:
                     fh.write(encoded)
                 os.replace(tmp_path, file_path)

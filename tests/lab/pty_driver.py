@@ -29,6 +29,7 @@ KEYS = {
     "enter": "\r", "esc": "\x1b", "up": "\x1b[A", "down": "\x1b[B", "right": "\x1b[C",
     "left": "\x1b[D", "tab": "\t", "shift-tab": "\x1b[Z", "ctrl-c": "\x03", "ctrl-d": "\x04",
     "backspace": "\x7f", "alt-e": "\x1be", "alt-E": "\x1bE", "alt-r": "\x1br",
+    "ctrl-o": "\x0f", "pageup": "\x1b[5~", "pagedown": "\x1b[6~",
 }
 _CPR_REQUEST = "\x1b[6n"
 

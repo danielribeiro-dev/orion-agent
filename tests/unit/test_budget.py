@@ -67,7 +67,7 @@ def add_cost(ledger: CostLedger, cost_usd: float) -> None:
     with patch.object(ledger._calculator, "compute", return_value=(cost_usd, cost_usd * 5.7)):
         ledger.record_turn_cost(
             provider=ProviderName.OPENROUTER,
-            model="google/gemini-2.0-flash",
+            model="google/gemini-2.5-flash",
             usage=usage,
         )
 
